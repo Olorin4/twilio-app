@@ -1,5 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AudioLines, Bot, Grid3x3, Mic, MicOff, X } from "lucide-react";
+import {
+  AudioLines,
+  Bot,
+  Grid3x3,
+  Mic,
+  MicOff,
+  Phone,
+  Send,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { apiFetch } from "./api";
 import { agentLabel, startDisabledReason } from "./aiCall.mjs";
 
@@ -108,6 +118,50 @@ export function CallActions({ muted, onMute, keypadOpen, onKeypad }) {
   );
 }
 
+// Call and Send message, the send result, and the Twilio footer.
+export function DialActions({
+  running,
+  preparing,
+  canCall,
+  onCall,
+  smsSending,
+  smsDisabled,
+  onSms,
+  feedback,
+}) {
+  return (
+    <>
+      <div className="dial-buttons">
+        {!running && (
+          <button className="call-button" disabled={!canCall} onClick={onCall}>
+            <Phone size={18} /> {preparing ? "Preparing…" : "Call number"}
+          </button>
+        )}
+        <button
+          className="button sms-button"
+          type="button"
+          disabled={smsDisabled}
+          onClick={onSms}
+        >
+          <Send size={16} /> {smsSending ? "Sending…" : "Send message"}
+        </button>
+      </div>
+      {feedback && (
+        <p
+          className={feedback.success ? "sms-success" : "contact-form-error"}
+          role="status"
+        >
+          {feedback.text}
+        </p>
+      )}
+      <div className="dial-footer">
+        <ShieldCheck size={14} />
+        <span>Connected securely with Twilio</span>
+      </div>
+    </>
+  );
+}
+
 // A member with several lines chooses which one calls and texts.
 export function LineSelect({ lines, value, disabled, onChange }) {
   return (
@@ -204,11 +258,23 @@ export function Keypad({ live, open, smsOpen, disabled, onPress }) {
   );
 }
 
+// After the live view gives way to the dial card, focus goes back to the
+// mode switch: the button that had it (Done) is gone.
+export function focusModeSwitch() {
+  requestAnimationFrame(() =>
+    document
+      .querySelector('#phone-drawer .dial-mode [aria-pressed="true"]')
+      ?.focus(),
+  );
+}
+
 // The workspace's agents that can place calls, once per line they answer.
-function useAgents(workspaceId) {
+// Read each time "AI calls" mode is entered.
+function useAgents(workspaceId, active) {
   const [state, setState] = useState({ workspaceId: null, agents: null });
   const [error, setError] = useState("");
   useEffect(() => {
+    if (!active) return undefined;
     const controller = new AbortController();
     setError("");
     apiFetch("/ai-calls/agents", {
@@ -226,7 +292,7 @@ function useAgents(workspaceId) {
           setError(err.message || "Could not load the agents.");
       });
     return () => controller.abort();
-  }, [workspaceId]);
+  }, [workspaceId, active]);
   return {
     agents: state.workspaceId === workspaceId ? state.agents : null,
     error,
@@ -262,25 +328,26 @@ function useCallWindow(workspaceId, to) {
   return hours?.to === to ? hours : null;
 }
 
-/* The top card in "AI calls" mode: the agent picker, the number, the brief
-in the keypad's place and Start AI call in the Call button's place. draft
-({ agentKey, personaName, brief }) is kept by the drawer, so switching modes
-doesn't lose the brief. */
-export function AiDialCard({
+/* The dial card's slots in "AI calls" mode: the agent picker, the brief in
+the keypad's place and Start AI call in the Call button's place. A hook, not
+a component, so the drawer keeps one DialCard across both modes and the
+focused switch button survives a switch. draft ({ agentKey, personaName,
+brief }) is kept by the drawer, so switching modes doesn't lose the brief.
+active is false in "I call" mode: nothing is fetched then. */
+export function useAiDial({
+  active,
   workspaceId,
   to,
-  numberInput,
   draft,
   onDraftChange,
-  onModeChange,
-  modeLocked,
   onStarted,
 }) {
-  const { agents, error: agentsError } = useAgents(workspaceId);
-  const hours = useCallWindow(workspaceId, to);
+  const { agents, error: agentsError } = useAgents(workspaceId, active);
+  const hours = useCallWindow(workspaceId, active ? to : "");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  useEffect(() => setError(""), [workspaceId]);
   const agent =
     agents?.find((item) => agentKey(item) === draft.agentKey) ||
     agents?.[0] ||
@@ -290,12 +357,12 @@ export function AiDialCard({
   // The persona labels the caller notes under the card.
   useEffect(() => {
     // Until the list loads, keep the agent chosen before.
-    if (!agents) return;
+    if (!active || !agents) return;
     const key = agent ? agentKey(agent) : "";
     const personaName = agent?.personaName || "";
     if (key !== draft.agentKey || personaName !== draft.personaName)
       onDraftChange({ ...draft, agentKey: key, personaName });
-  }, [agents, agent, draft, onDraftChange]);
+  }, [active, agents, agent, draft, onDraftChange]);
 
   const reason = startDisabledReason({
     agent,
@@ -334,6 +401,7 @@ export function AiDialCard({
       if (!response.ok)
         throw new Error(data.error || "Could not start the AI call.");
       onStarted({
+        workspaceId,
         callSid: data.callSid,
         personaName: agent.personaName,
         brief,
@@ -347,93 +415,86 @@ export function AiDialCard({
   };
 
   const noAgents = agents && agents.length === 0;
-  return (
-    <DialCard
-      mode="ai"
-      onModeChange={onModeChange}
-      modeLocked={modeLocked || starting}
-      status={
-        (agentsError || noAgents) && (
-          <p className="notice error dial-ai-notice" role="alert">
-            {agentsError ||
-              "No agent can place calls yet. In Settings, give an agent instructions for placing calls and a line."}
-          </p>
-        )
-      }
-      lineControl={
-        <div className="dial-field">
-          <label htmlFor="ai-agent">AGENT · CALLS FROM ITS OWN LINE</label>
-          <select
-            id="ai-agent"
-            className="caller-id-select"
-            value={agent ? agentKey(agent) : ""}
-            disabled={starting || !agents?.length}
-            onChange={(event) =>
-              onDraftChange({ ...draft, agentKey: event.target.value })
-            }
-          >
-            {!agents?.length && (
-              <option value="">
-                {agents ? "No agent can place calls" : "Loading agents…"}
-              </option>
-            )}
-            {(agents || []).map((item) => (
-              <option key={agentKey(item)} value={agentKey(item)}>
-                {agentLabel(item)}
-              </option>
-            ))}
-          </select>
-        </div>
-      }
-      numberInput={numberInput}
-      body={
-        <div className="dial-brief">
-          <label htmlFor="ai-brief">
-            Brief · this call only · {persona} gets this
-          </label>
-          <textarea
-            id="ai-brief"
-            maxLength={MAX_BRIEF}
-            value={draft.brief}
-            disabled={starting}
-            onChange={(event) =>
-              onDraftChange({ ...draft, brief: event.target.value })
-            }
-            placeholder="What should the call find out or tell them?"
-          />
-          <small>
-            {draft.brief.length}/{MAX_BRIEF} characters · Not saved for the next
-            call.
-          </small>
-        </div>
-      }
-      action={
-        <div className="dial-ai-start">
-          <button
-            type="button"
-            className="call-button"
-            disabled={!!reason}
-            onClick={start}
-          >
-            <Bot size={18} /> {starting ? "Starting…" : "Start AI call"}
-          </button>
-          <p
-            className={`dial-ai-reason${reason && !starting ? " dial-ai-blocked" : ""}`}
-            role="status"
-          >
-            {reason && !starting
-              ? reason
-              : hours?.localTime
-                ? `Their time: ${hours.localTime}`
-                : ""}
-          </p>
-          {error && (
-            <p className="contact-form-error" role="alert">
-              {error}
-            </p>
+  return {
+    starting,
+    status: (agentsError || noAgents) && (
+      <p className="notice error dial-ai-notice" role="alert">
+        {agentsError ||
+          "No agent can place calls yet. In Settings, give an agent instructions for placing calls and a line."}
+      </p>
+    ),
+    lineControl: (
+      <div className="dial-field">
+        <label htmlFor="ai-agent">AGENT · CALLS FROM ITS OWN LINE</label>
+        <select
+          id="ai-agent"
+          className="caller-id-select"
+          value={agent ? agentKey(agent) : ""}
+          disabled={starting || !agents?.length}
+          onChange={(event) =>
+            onDraftChange({ ...draft, agentKey: event.target.value })
+          }
+        >
+          {!agents?.length && (
+            <option value="">
+              {agents ? "No agent can place calls" : "Loading agents…"}
+            </option>
           )}
-        </div>
-      }
-    />
-  );
+          {(agents || []).map((item) => (
+            <option key={agentKey(item)} value={agentKey(item)}>
+              {agentLabel(item)}
+            </option>
+          ))}
+        </select>
+      </div>
+    ),
+    body: (
+      <div className="dial-brief">
+        <label htmlFor="ai-brief">
+          Brief · this call only · {persona} gets this
+        </label>
+        <textarea
+          id="ai-brief"
+          maxLength={MAX_BRIEF}
+          value={draft.brief}
+          disabled={starting}
+          onChange={(event) =>
+            onDraftChange({ ...draft, brief: event.target.value })
+          }
+          placeholder="What should the call find out or tell them?"
+        />
+        <small>
+          {draft.brief.length}/{MAX_BRIEF} characters · Not saved for the next
+          call.
+        </small>
+      </div>
+    ),
+    action: (
+      <div className="dial-ai-start">
+        <button
+          type="button"
+          className="call-button"
+          disabled={!!reason}
+          onClick={start}
+        >
+          <Bot size={18} /> {starting ? "Starting…" : "Start AI call"}
+        </button>
+        <p
+          className={`dial-ai-reason${reason && !starting ? " dial-ai-blocked" : ""}`}
+          role="status"
+        >
+          {reason && !starting
+            ? reason
+            : hours?.localTime
+              ? `Their time: ${hours.localTime}`
+              : ""}
+        </p>
+        {error && (
+          <p className="contact-form-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    ),
+  };
 }

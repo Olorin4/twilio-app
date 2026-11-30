@@ -2463,3 +2463,8 @@ person and the live AI call. The brief has the keypad's exact size (four
   margin-left: auto;
   margin-right: 8px;
 }
+.ai-live-title:focus {
+  outline: 2px solid #9bbd91;
+  outline-offset: 4px;
+  border-radius: 4px;
+}

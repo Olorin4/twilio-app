@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { History } from "lucide-react";
 import { apiFetch } from "./api";
 import { Script } from "./Leads";
@@ -50,6 +50,13 @@ export default function AboutPerson({
   const [loadError, setLoadError] = useState("");
   const [notes, setNotes] = useState("");
   const [noteState, setNoteState] = useState({ saving: false, error: "" });
+  // The text as typed, the text last saved, and a save asked for while one
+  // was in flight: typing never waits for a save, and nothing typed is lost.
+  const latestNotes = useRef("");
+  const savedNotes = useRef("");
+  const saving = useRef(false);
+  const saveAgain = useRef(false);
+  latestNotes.current = notes;
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ name: "", notes: "" });
 
@@ -75,6 +82,7 @@ export default function AboutPerson({
         const found = findContact(contacts, phone);
         setContact(found);
         setNotes(found?.notes || "");
+        savedNotes.current = found?.notes || "";
         setEntries(timeline.entries || []);
       } catch {
         if (!controller.signal.aborted)
@@ -111,20 +119,35 @@ export default function AboutPerson({
       throw new Error(
         data.error || "Could not save the note. Please try again.",
       );
+    // notes is left alone: the owner may have typed on during the save.
     setContact(data);
-    setNotes(data.notes || "");
     onSaved?.();
     return data;
   };
 
   const saveNotes = async () => {
-    if (!contact || notes === (contact.notes || "") || noteState.saving) return;
+    if (!contact) return;
+    if (saving.current) {
+      saveAgain.current = true;
+      return;
+    }
+    const text = latestNotes.current;
+    if (text === savedNotes.current) return;
+    saving.current = true;
     setNoteState({ saving: true, error: "" });
     try {
-      await save({ ...contact, notes });
+      await save({ ...contact, notes: text });
+      savedNotes.current = text;
       setNoteState({ saving: false, error: "" });
     } catch (err) {
+      saveAgain.current = false;
       setNoteState({ saving: false, error: err.message });
+    } finally {
+      saving.current = false;
+    }
+    if (saveAgain.current) {
+      saveAgain.current = false;
+      saveNotes();
     }
   };
 
@@ -133,7 +156,9 @@ export default function AboutPerson({
     if (noteState.saving) return;
     setNoteState({ saving: true, error: "" });
     try {
-      await save({ name: form.name.trim(), notes: form.notes });
+      const created = await save({ name: form.name.trim(), notes: form.notes });
+      setNotes(created.notes || "");
+      savedNotes.current = created.notes || "";
       setAdding(false);
       setNoteState({ saving: false, error: "" });
     } catch (err) {

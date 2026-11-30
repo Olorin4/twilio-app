@@ -9,6 +9,7 @@ jest.mock("../../src/receptionist/store", () => ({
   getOutboundCall: jest.fn(),
   addOwnerNote: jest.fn(),
   numberOfConnection: jest.fn(),
+  listOpenOutboundCalls: jest.fn(),
 }));
 jest.mock("../../src/agentProfiles", () => ({
   listProfiles: jest.fn(),
@@ -223,6 +224,41 @@ test("a member gets 403", async () => {
   expect((await place()).status).toBe(403);
   expect((await fetch(origin + "/ai-calls/agents")).status).toBe(403);
   expect(create).not.toHaveBeenCalled();
+});
+
+test("lists this workspace's open AI calls for the drawer to reattach", async () => {
+  store.listOpenOutboundCalls.mockResolvedValue([
+    {
+      call_sid: sid,
+      from_number: to,
+      person_name: "Sam",
+      brief: "b",
+      agent_profile_id: profileId,
+      persona_name: "Jack",
+      started_at: "2026-11-30T15:00:00.000Z",
+    },
+  ]);
+  const res = await fetch(origin + "/ai-calls/open");
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual([
+    {
+      callSid: sid,
+      to,
+      personName: "Sam",
+      brief: "b",
+      agentProfileId: profileId,
+      personaName: "Jack",
+      startedAt: "2026-11-30T15:00:00.000Z",
+    },
+  ]);
+  expect(store.listOpenOutboundCalls).toHaveBeenCalledWith(ws);
+  expect(store.getOutboundCall).not.toHaveBeenCalled();
+});
+
+test("a member can't list open AI calls", async () => {
+  user = { id: "m", role: "member" };
+  expect((await fetch(origin + "/ai-calls/open")).status).toBe(403);
+  expect(store.listOpenOutboundCalls).not.toHaveBeenCalled();
 });
 
 test("rejects a note before the call connects", async () => {

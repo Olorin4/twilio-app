@@ -100,6 +100,18 @@ test("countAgentCalls counts one caller's calls to one profile", async () => {
   expect(pool.query.mock.calls[1][1]).toEqual(["+15551230001", profileId, 6]);
 });
 
+test("listOpenOutboundCalls reads one workspace's unfinished calls from the last hour", async () => {
+  pool.query.mockResolvedValue({ rows: [{ call_sid: sid }] });
+  expect(await store.listOpenOutboundCalls(ws)).toEqual([{ call_sid: sid }]);
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/c\.workspace_id = \$1/);
+  expect(sql).toMatch(/c\.direction = 'outbound'/);
+  expect(sql).toMatch(/c\.ended_at IS NULL/);
+  expect(sql).toMatch(/c\.started_at >= now\(\) - interval '1 hour'/);
+  expect(sql).toMatch(/phone_contacts/);
+  expect(params).toEqual([ws]);
+});
+
 test("listCalls hides calls still in progress and reports stale ones as failed", async () => {
   pool.query.mockResolvedValue({ rows: [{ call_sid: sid }] });
   expect(await store.listCalls(ws, ownerScope)).toEqual([{ call_sid: sid }]);

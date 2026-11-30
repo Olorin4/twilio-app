@@ -64,6 +64,27 @@ router.get(
   }),
 );
 
+// Calls still running in this workspace, so a reloaded drawer can show
+// one again and keep End call within reach. Before "/:callSid".
+router.get(
+  "/open",
+  safe(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const rows = await store.listOpenOutboundCalls(req.workspace.id);
+    res.json(
+      rows.map((row) => ({
+        callSid: row.call_sid,
+        to: row.from_number,
+        personName: row.person_name || null,
+        brief: row.brief || "",
+        agentProfileId: row.agent_profile_id,
+        personaName: row.persona_name || null,
+        startedAt: row.started_at,
+      })),
+    );
+  }),
+);
+
 router.get("/window", (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json(callWindow(String(req.query.to || "")));

@@ -45,6 +45,37 @@ function useAiCall(workspaceId, callSid) {
   return { data, missing };
 }
 
+/* Reattaches the drawer to an AI call still running in this workspace, after
+a reload or a switch back from another workspace, so End call stays within
+reach. onFound gets { workspaceId, callSid, personaName, brief, to } for the
+newest open call; nothing happens when there is none. Owners only. */
+export function useOpenAiCall(workspaceId, enabled, onFound) {
+  const found = useRef(onFound);
+  found.current = onFound;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const controller = new AbortController();
+    apiFetch("/ai-calls/open", {
+      headers: scope(workspaceId),
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? response.json() : []))
+      .then((calls) => {
+        const call = Array.isArray(calls) ? calls[0] : null;
+        if (!call || controller.signal.aborted) return;
+        found.current({
+          workspaceId,
+          callSid: call.callSid,
+          personaName: call.personaName,
+          brief: call.brief,
+          to: call.to,
+        });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [workspaceId, enabled]);
+}
+
 async function post(workspaceId, url, body) {
   const response = await apiFetch(url, {
     method: "POST",
@@ -77,6 +108,12 @@ export default function AiCallLive({
   const [ending, setEnding] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const transcriptRef = useRef(null);
+  const titleRef = useRef(null);
+
+  // The live view replaces the card whose Start button had focus.
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // The clock stops when the call ends.
   useEffect(() => {
@@ -133,7 +170,7 @@ export default function AiCallLive({
   return (
     <section className="ai-live" aria-label="AI call">
       <div className="card ai-live-card">
-        <h3 className="ai-live-title">
+        <h3 className="ai-live-title" ref={titleRef} tabIndex={-1}>
           {!ended && <span className="live-dot" />}
           {persona} {ended ? "called" : "is calling"} {person} · {elapsed}
         </h3>

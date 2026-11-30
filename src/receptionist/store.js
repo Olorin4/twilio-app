@@ -167,6 +167,27 @@ async function hasOpenOutboundCall(workspaceId, to) {
   return result.rows.length > 0;
 }
 
+// The workspace's AI calls that have not finished, newest first, for the
+// owner's drawer to reattach to after a reload. An hour covers the longest
+// call; an older row left open is a lost status callback, not a live call.
+async function listOpenOutboundCalls(workspaceId) {
+  const result = await pool.query(
+    `SELECT c.call_sid, c.from_number, c.brief, c.agent_profile_id,
+       c.started_at, p.persona_name,
+       (SELECT pc.name FROM phone_contacts pc
+         WHERE pc.workspace_id = c.workspace_id AND pc.phone = c.from_number
+         ORDER BY lower(pc.name) LIMIT 1) AS person_name
+     FROM receptionist_calls c
+     LEFT JOIN agent_profiles p
+       ON p.id = c.agent_profile_id AND p.workspace_id = c.workspace_id
+     WHERE c.workspace_id = $1 AND c.direction = 'outbound'
+       AND c.ended_at IS NULL AND c.started_at >= now() - interval '1 hour'
+     ORDER BY c.started_at DESC`,
+    [workspaceId],
+  );
+  return result.rows;
+}
+
 // The workspace's lines that an AI agent answers, with the agent they use.
 async function listAgentNumbers(workspaceId) {
   const result = await pool.query(
@@ -369,6 +390,7 @@ module.exports = {
   setAnsweredBy,
   addOwnerNote,
   hasOpenOutboundCall,
+  listOpenOutboundCalls,
   listAgentNumbers,
   findContact,
   numberOfConnection,

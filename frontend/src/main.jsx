@@ -16,9 +16,7 @@ import {
   PhoneOff,
   Power,
   RefreshCw,
-  Send,
   Settings2,
-  ShieldCheck,
   UsersRound,
   UserPlus,
   UserRound,
@@ -29,15 +27,17 @@ import Contacts from "./Contacts";
 import Leads from "./Leads";
 import PhoneDrawer from "./PhoneDrawer";
 import DialCard, {
-  AiDialCard,
   CallActions,
+  DialActions,
   Keypad,
   LineSelect,
   PhoneStatus,
   SmsEditor,
+  focusModeSwitch,
+  useAiDial,
 } from "./DialCard";
 import AboutPerson from "./AboutPerson";
-import AiCallLive from "./AiCallLive";
+import AiCallLive, { useOpenAiCall } from "./AiCallLive";
 import AssistantSettings, { useAssistantSettings } from "./AssistantSettings";
 import {
   CallResult,
@@ -731,6 +731,8 @@ function App() {
     setSessionId(null);
     setPhoneContext(null);
     setAiDraft(emptyAiDraft);
+    // The call goes on; switching back reattaches it (useOpenAiCall).
+    setAiCall(null);
     setSmsBody("");
     setSmsOpen(false);
     setSmsFeedback(null);
@@ -814,6 +816,24 @@ function App() {
     }
     setPhoneOpen(true);
   };
+  useOpenAiCall(workspaceId, canAiCall, (call) => {
+    if (aiCall) return;
+    setAiCall(call);
+    if (!running && !preparingRef.current) editNumber(call.to);
+    setPhoneOpen(true);
+  });
+  const aiDial = useAiDial({
+    active: dialMode === "ai" && !aiCall,
+    workspaceId,
+    to: normalizePhone(number),
+    draft: aiDraft,
+    onDraftChange: setAiDraft,
+    onStarted: (call) => {
+      // A start that lands after a workspace switch reattaches on switch-back.
+      if (call.workspaceId === getApiWorkspace()) setAiCall(call);
+      setAiDraft((draft) => ({ ...draft, brief: "" }));
+    },
+  });
   // From a lead, the lead stays with the number, as for Call back.
   const openAiCall = canAiCall
     ? (phone, lead) => openPhone(phone, lead ? { lead } : null, "ai")
@@ -928,7 +948,6 @@ function App() {
                 value={workspaceId}
                 disabled={
                   !!voice.call ||
-                  !!aiCall ||
                   preparing ||
                   voice.connection === "connecting" ||
                   smsSending ||
@@ -1884,132 +1903,109 @@ function App() {
             onDone={() => {
               setAiCall(null);
               refreshLeads();
+              focusModeSwitch();
             }}
           />
         )}
-        {aiCall && !running ? null : dialMode === "ai" ? (
-          <AiDialCard
-            key={workspaceId}
-            workspaceId={workspaceId}
-            to={normalizePhone(number)}
-            numberInput={numberInput}
-            draft={aiDraft}
-            onDraftChange={setAiDraft}
-            onModeChange={setPhoneMode}
-            onStarted={(call) => {
-              setAiCall(call);
-              setAiDraft((draft) => ({ ...draft, brief: "" }));
-            }}
-          />
-        ) : (
+        {/* One DialCard for both modes, so the focused switch survives. */}
+        {(!aiCall || running) && (
           <DialCard
-            mode="call"
+            mode={dialMode}
             onModeChange={canAiCall ? setPhoneMode : undefined}
-            modeLocked={running || preparing || smsSending}
+            modeLocked={running || preparing || smsSending || aiDial.starting}
             status={
-              <PhoneStatus
-                connection={voice.connection}
-                onConnect={voice.start}
-              />
-            }
-            lineControl={
-              voice.member &&
-              voice.lines.length > 1 && (
-                <LineSelect
-                  lines={voice.lines}
-                  value={voice.lineId}
-                  disabled={running || preparing || smsSending}
-                  onChange={voice.chooseLine}
+              dialMode === "ai" ? (
+                aiDial.status
+              ) : (
+                <PhoneStatus
+                  connection={voice.connection}
+                  onConnect={voice.start}
                 />
               )
             }
+            lineControl={
+              dialMode === "ai"
+                ? aiDial.lineControl
+                : voice.member &&
+                  voice.lines.length > 1 && (
+                    <LineSelect
+                      lines={voice.lines}
+                      value={voice.lineId}
+                      disabled={running || preparing || smsSending}
+                      onChange={voice.chooseLine}
+                    />
+                  )
+            }
             numberInput={numberInput}
             body={
-              <>
-                {live && (
-                  <CallActions
-                    muted={voice.muted}
-                    onMute={voice.toggleMute}
-                    keypadOpen={callKeypadOpen}
-                    onKeypad={() => setCallKeypadOpen((open) => !open)}
-                  />
-                )}
-                <div className="keypad-area">
-                  <Keypad
-                    live={live}
-                    open={callKeypadOpen}
-                    smsOpen={smsOpen}
-                    disabled={
-                      preparing || (running && voice.call.phase !== "active")
-                    }
-                    onPress={pressing}
-                  />
-                  {smsOpen && (
-                    <SmsEditor
-                      body={smsBody}
-                      onChange={setSmsBody}
-                      onClose={() => setSmsOpen(false)}
+              dialMode === "ai" ? (
+                aiDial.body
+              ) : (
+                <>
+                  {live && (
+                    <CallActions
+                      muted={voice.muted}
+                      onMute={voice.toggleMute}
+                      keypadOpen={callKeypadOpen}
+                      onKeypad={() => setCallKeypadOpen((open) => !open)}
                     />
                   )}
-                </div>
-              </>
+                  <div className="keypad-area">
+                    <Keypad
+                      live={live}
+                      open={callKeypadOpen}
+                      smsOpen={smsOpen}
+                      disabled={
+                        preparing || (running && voice.call.phase !== "active")
+                      }
+                      onPress={pressing}
+                    />
+                    {smsOpen && (
+                      <SmsEditor
+                        body={smsBody}
+                        onChange={setSmsBody}
+                        onClose={() => setSmsOpen(false)}
+                      />
+                    )}
+                  </div>
+                </>
+              )
             }
             action={
-              <>
-                {!running && assistEligible && (
-                  <label className="phone-assist-toggle">
-                    <input
-                      type="checkbox"
-                      checked={assistSelected}
-                      disabled={preparing}
-                      onChange={(event) =>
-                        setAssistSelected(event.target.checked)
-                      }
-                    />
-                    Live assist
-                  </label>
-                )}
-                <div className="dial-buttons">
-                  {!running && (
-                    <button
-                      className="call-button"
-                      disabled={!online || !number.trim() || preparing}
-                      onClick={dial}
-                    >
-                      <Phone size={18} />{" "}
-                      {preparing ? "Preparing…" : "Call number"}
-                    </button>
+              dialMode === "ai" ? (
+                aiDial.action
+              ) : (
+                <>
+                  {!running && assistEligible && (
+                    <label className="phone-assist-toggle">
+                      <input
+                        type="checkbox"
+                        checked={assistSelected}
+                        disabled={preparing}
+                        onChange={(event) =>
+                          setAssistSelected(event.target.checked)
+                        }
+                      />
+                      Live assist
+                    </label>
                   )}
-                  <button
-                    className="button sms-button"
-                    type="button"
-                    disabled={
+                  <DialActions
+                    running={running}
+                    preparing={preparing}
+                    canCall={online && !!number.trim() && !preparing}
+                    onCall={dial}
+                    smsSending={smsSending}
+                    smsDisabled={
                       smsSending ||
                       running ||
                       preparing ||
                       (smsOpen && (!number.trim() || !smsBody.trim()))
                     }
-                    onClick={() => (smsOpen ? sendMessage() : setSmsOpen(true))}
-                  >
-                    <Send size={16} />{" "}
-                    {smsSending ? "Sending…" : "Send message"}
-                  </button>
-                </div>
-                {smsFeedback && (
-                  <p
-                    className={
-                      smsFeedback.success ? "sms-success" : "contact-form-error"
-                    }
-                    role="status"
-                  >
-                    {smsFeedback.text}
-                  </p>
-                )}
-                <div className="dial-footer">
-                  <ShieldCheck size={14} />
-                  <span>Connected securely with Twilio</span>
-                </div>
-              </>
+                    onSms={() => (smsOpen ? sendMessage() : setSmsOpen(true))}
+                    feedback={smsFeedback}
+                  />
+                </>
+              )
             }
           />
         )}
