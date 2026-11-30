@@ -213,6 +213,8 @@ export default function AiCallLive({
   // Hold to speak: your own voice is muted in the listen mix meanwhile so
   // it isn't played back at you.
   const pressMic = (event) => {
+    // Only the primary button (or a touch or pen) holds to speak.
+    if (event.button > 0) return;
     event.preventDefault();
     if (pressed.current) return;
     pressed.current = true;

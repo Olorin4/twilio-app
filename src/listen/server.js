@@ -34,7 +34,9 @@ function twilioStreams(forkSecrets) {
     );
   }
 
-  async function startStream(callSid) {
+  // fork is the fork's nonce, carried in its secret so the fork can tell its
+  // own socket from a stale one.
+  async function startStream(callSid, fork) {
     const provider = await providerFor(callSid);
     const base = (process.env.TWILIO_WEBHOOK_BASE_URL || "")
       .replace(/\/$/, "")
@@ -42,7 +44,7 @@ function twilioStreams(forkSecrets) {
     const path = provider.id
       ? `/webhooks/${provider.id}/listen/ws`
       : "/listen/ws";
-    const secret = forkSecrets.issue({ callSid });
+    const secret = forkSecrets.issue({ callSid, fork });
     // Unique per fork: Twilio may refuse a name already used on this call,
     // even by a stream that has stopped, so listening again would fail.
     const name = `listen-${callSid}-${crypto.randomBytes(4).toString("hex")}`;
@@ -122,7 +124,7 @@ function attach(httpServer, deps = {}) {
         }
         started = true;
         clearTimeout(timer);
-        forks.twilioConnected(callSid, ws);
+        forks.twilioConnected(callSid, ws, payload.fork);
       } catch {
         clearTimeout(timer);
         ws.close(POLICY_VIOLATION, "unauthorized");
@@ -132,11 +134,13 @@ function attach(httpServer, deps = {}) {
     ws.on("error", () => console.error("Listen fork socket error."));
   }
 
-  function onBrowser(ws, callSid) {
+  function onBrowser(ws, { callSid, workspaceId }) {
     ws.on("error", () => console.error("Listen socket error."));
     ws.on("message", () => {}); // a tab never sends audio in
     try {
-      if (!live.get(callSid)) return ws.close(1000, "call ended");
+      // The call must still be live, and still the ticket's workspace's.
+      if (!live.get(callSid) || live.meta(callSid)?.workspaceId !== workspaceId)
+        return ws.close(1000, "call ended");
       forks.addListener(callSid, ws);
     } catch {
       console.error("Listen could not start.");
@@ -167,7 +171,7 @@ function attach(httpServer, deps = {}) {
         const payload = ticket ? tickets.consume(ticket) : null;
         if (!payload) return refuse(socket, "401 Unauthorized");
         return browserWss.handleUpgrade(req, socket, head, (ws) =>
-          onBrowser(ws, payload.callSid),
+          onBrowser(ws, payload),
         );
       }
       let valid = false;

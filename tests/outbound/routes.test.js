@@ -673,7 +673,30 @@ describe("live list and access by line visibility", () => {
       to: other,
       canListen: false,
     });
+  });
+
+  test("a member still reads an inbound call just ended, before call_logs has it", async () => {
+    user = { id: "m", role: "member" };
+    store.getAiCall.mockResolvedValue(inboundRow());
+    reg(sid, meta());
+    live.publishTranscript(sid, [{ role: "agent", text: "Bye" }]);
     live.unregister(sid);
+    // No line_number on an inbound row, and no call_logs row yet.
+    store.callLine.mockResolvedValue(null);
+    const res = await fetch(origin + `/ai-calls/${sid}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      status: "ended",
+      transcript: [{ role: "agent", text: "Bye" }],
+    });
+    expect((await post(`/ai-calls/${sid}/notes`, { text: "x" })).status).toBe(
+      409,
+    );
+  });
+
+  test("a member reads an inbound call that never registered by its call_logs line", async () => {
+    user = { id: "m", role: "member" };
+    store.getAiCall.mockResolvedValue(inboundRow());
     expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(404);
     store.callLine.mockResolvedValue(memberLine);
     expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(200);

@@ -25,9 +25,16 @@ function fakeSocket() {
   return socket;
 }
 
+// Intervals that run only when fired, on a clock that moves only when told:
+// firing the 20 ms interval moves the clock 20 ms, as a punctual timer would.
 function fakeTimers() {
   const timers = new Set();
+  let time = 0;
   return {
+    now: () => time,
+    advance(ms) {
+      time += ms;
+    },
     setInterval: jest.fn((fn, ms) => {
       const timer = { fn, ms };
       timers.add(timer);
@@ -35,6 +42,7 @@ function fakeTimers() {
     }),
     clearInterval: jest.fn((timer) => timers.delete(timer)),
     fire(ms) {
+      if (ms === 20) time += ms;
       for (const timer of [...timers]) if (timer.ms === ms) timer.fn();
     },
     count: () => timers.size,
@@ -56,8 +64,10 @@ beforeEach(() => {
     stopStream,
     setInterval: timers.setInterval,
     clearInterval: timers.clearInterval,
+    now: timers.now,
   });
 });
+const forkOf = (n = 0) => startStream.mock.calls[n][1];
 afterEach(() => jest.restoreAllMocks());
 
 test("two listeners share one stream; it stops only when the second leaves", async () => {
@@ -117,7 +127,7 @@ test('callEnded closes listeners with 1000 "call ended" and stops the stream', a
   forks.addListener(sid, a);
   forks.addListener(sid, b);
   await flush();
-  forks.twilioConnected(sid, twilioWs);
+  forks.twilioConnected(sid, twilioWs, forkOf());
 
   forks.callEnded(sid);
   await flush();
@@ -181,7 +191,7 @@ test("media frames from both tracks reach listeners as 320-byte PCM frames on ti
   forks.addListener(sid, closedListener);
   await flush();
   closedListener.readyState = 2; // closing: gets nothing
-  forks.twilioConnected(sid, twilioWs);
+  forks.twilioConnected(sid, twilioWs, forkOf());
 
   const frame = (byte) => Buffer.alloc(160, byte).toString("base64");
   const media = (track, byte) =>
@@ -271,7 +281,7 @@ test("a listener who leaves before the stream started still stops it once it has
 
 test("a Twilio socket for a call nobody listens to is closed", () => {
   const twilioWs = fakeSocket();
-  forks.twilioConnected(sid, twilioWs);
+  forks.twilioConnected(sid, twilioWs, "any");
   expect(twilioWs.close).toHaveBeenCalled();
 });
 
@@ -290,10 +300,10 @@ test("a second Twilio socket for the same call closes the first", async () => {
   const second = fakeSocket();
   forks.addListener(sid, a);
   await flush();
-  forks.twilioConnected(sid, first);
-  forks.twilioConnected(sid, first); // the same socket again is left open
+  forks.twilioConnected(sid, first, forkOf());
+  forks.twilioConnected(sid, first, forkOf()); // the same socket again is left open
   expect(first.close).not.toHaveBeenCalled();
-  forks.twilioConnected(sid, second);
+  forks.twilioConnected(sid, second, forkOf());
   expect(first.close).toHaveBeenCalledWith(1000);
   expect(second.close).not.toHaveBeenCalled();
 
@@ -312,4 +322,104 @@ test("a second Twilio socket for the same call closes the first", async () => {
   );
   timers.fire(20);
   expect(a.send.mock.calls[0][0].readInt16LE(0)).toBe(32124);
+});
+
+const mediaOf = (byte) =>
+  Buffer.from(
+    JSON.stringify({
+      event: "media",
+      media: {
+        track: "outbound",
+        payload: Buffer.alloc(160, byte).toString("base64"),
+      },
+    }),
+  );
+
+test("each fork gets its own nonce, and a Twilio socket carrying another fork's is refused", async () => {
+  const a = fakeSocket();
+  forks.addListener(sid, a);
+  await flush();
+  const first = forkOf();
+  expect(first).toMatch(/^[0-9a-f]{16,}$/);
+  forks.removeListener(sid, a);
+  await flush();
+
+  const b = fakeSocket();
+  forks.addListener(sid, b);
+  await flush();
+  const second = forkOf(1);
+  expect(second).not.toBe(first);
+
+  // The old fork's socket arrives late: refused, and it does not replace
+  // or feed the current fork.
+  const stale = fakeSocket();
+  forks.twilioConnected(sid, stale, first);
+  expect(stale.close).toHaveBeenCalledWith(1008, "unauthorized");
+  stale.emit("message", mediaOf(0x80));
+  timers.fire(20);
+  expect(b.send.mock.calls[0][0].equals(Buffer.alloc(320))).toBe(true);
+
+  const current = fakeSocket();
+  forks.twilioConnected(sid, current, second);
+  expect(current.close).not.toHaveBeenCalled();
+  current.emit("message", mediaOf(0x80));
+  timers.fire(20);
+  expect(b.send.mock.calls[1][0].readInt16LE(0)).toBe(32124);
+});
+
+test("the last listener leaving closes the Twilio socket, even when the stop fails", async () => {
+  stopStream.mockRejectedValue(new Error("Call is not in-progress"));
+  const a = fakeSocket();
+  const twilioWs = fakeSocket();
+  forks.addListener(sid, a);
+  await flush();
+  forks.twilioConnected(sid, twilioWs, forkOf());
+  forks.removeListener(sid, a);
+  await flush();
+  await flush();
+  expect(stopStream).toHaveBeenCalledTimes(1);
+  // Closing the socket ends the fork, so billing stops all the same.
+  expect(twilioWs.close).toHaveBeenCalledWith(1000);
+});
+
+describe("the mix clock", () => {
+  // A real 20 ms interval runs a little slow (about 49.5 a second on Node
+  // 22, fewer under load); the tab plays exactly 50 frames a second.
+  test("catches up: 1000 ms of clock with only 49 interval runs sends 50 frames", async () => {
+    const a = fakeSocket();
+    forks.addListener(sid, a);
+    await flush();
+    const tick = [...timers.setInterval.mock.calls].find(
+      ([, ms]) => ms === 20,
+    )[0];
+    let at = 0;
+    for (let i = 1; i <= 49; i++) {
+      const next = Math.round((1000 * i) / 49);
+      timers.advance(next - at);
+      at = next;
+      tick();
+    }
+    expect(a.send).toHaveBeenCalledTimes(50);
+  });
+
+  test("a long stall sends at most 10 frames at once, then keeps time", async () => {
+    const a = fakeSocket();
+    forks.addListener(sid, a);
+    await flush();
+    timers.advance(1000);
+    timers.fire(20);
+    expect(a.send).toHaveBeenCalledTimes(10);
+    // The rest of the stall is skipped, not sent over the next ticks.
+    timers.fire(20);
+    expect(a.send).toHaveBeenCalledTimes(11);
+  });
+
+  test("the clock starts when the fork opens", async () => {
+    timers.advance(5000);
+    const a = fakeSocket();
+    forks.addListener(sid, a);
+    await flush();
+    timers.fire(20);
+    expect(a.send).toHaveBeenCalledTimes(1);
+  });
 });

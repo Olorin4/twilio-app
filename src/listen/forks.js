@@ -4,14 +4,20 @@ The first listener starts a Twilio Media Stream fork of the call; the last one
 to leave stops it, since Twilio bills the fork for as long as it runs. The
 fork's audio is mixed and sent to every listener on a steady 20 ms clock. No
 I/O of its own: starting and stopping the fork are passed in, and whatever
-startStream resolves to is what stopStream is given. Nothing here may throw
-out of a socket handler or a timer, because an uncaught exception would take
-the whole app, and every call, down. */
+startStream resolves to is what stopStream is given. Each fork has a nonce,
+given to startStream to carry in the fork's secret, so only that fork's
+socket is taken as its audio. Nothing here may throw out of a socket handler
+or a timer, because an uncaught exception would take the whole app, and every
+call, down. */
 
+const crypto = require("crypto");
 const { createMixer } = require("./mixer");
 
 const OPEN = 1; // WebSocket.OPEN
 const TICK_MS = 20;
+// After a stall (a long GC, a busy event loop) at most this many frames go
+// out at once; the rest of the stall is skipped rather than burst.
+const MAX_CATCH_UP_FRAMES = 10;
 // A socket that dropped without a close is found by the second missed ping,
 // within about 30 s, so the fork stops (and billing with it) within a minute.
 const PING_MS = 15_000;
@@ -26,6 +32,8 @@ function createForks({
   stopStream,
   setInterval = global.setInterval,
   clearInterval = global.clearInterval,
+  // Monotonic milliseconds.
+  now = () => performance.now(),
 }) {
   const calls = new Map(); // callSid -> entry
   // callSid -> the stop request still in flight, so a new fork for the same
@@ -93,20 +101,32 @@ function createForks({
   }
 
   function open(callSid) {
-    const entry = { listeners: new Map(), twilio: null };
+    const entry = {
+      listeners: new Map(),
+      twilio: null,
+      fork: crypto.randomBytes(12).toString("hex"),
+    };
     entry.mixer = createMixer({ onFrame: (frame) => send(entry, frame) });
     calls.set(callSid, entry);
-    // Silence goes out too, so the tab's playback clock never starves.
+    // Silence goes out too, so the tab's playback clock never starves. A
+    // 20 ms interval fires a little late each time, and the tab plays exactly
+    // 50 frames a second, so each tick sends as many frames as the clock says
+    // are due, not one.
+    const startedAt = now();
+    let sent = 0;
     entry.tickTimer = setInterval(() => {
       try {
-        entry.mixer.tick();
+        const due = Math.floor((now() - startedAt) / TICK_MS) - sent;
+        sent += due;
+        for (let i = 0; i < Math.min(due, MAX_CATCH_UP_FRAMES); i++)
+          entry.mixer.tick();
       } catch {
         console.error("Listen mix failed.");
       }
     }, TICK_MS);
     entry.pingTimer = setInterval(() => ping(callSid, entry), PING_MS);
     const previous = stopping.get(callSid) || Promise.resolve();
-    entry.started = previous.then(() => startStream(callSid));
+    entry.started = previous.then(() => startStream(callSid, entry.fork));
     entry.started.catch((error) => {
       console.error("Listen fork could not start, code:", codeOf(error));
       if (!forget(callSid, entry)) return;
@@ -152,17 +172,22 @@ function createForks({
     stopFork(callSid, entry);
   }
 
-  function twilioConnected(callSid, ws) {
+  function close(ws, ...args) {
+    try {
+      ws.close(...args);
+    } catch {
+      // Already gone.
+    }
+  }
+
+  // fork is the nonce the socket's secret carried.
+  function twilioConnected(callSid, ws, fork) {
     const entry = calls.get(callSid);
     // Everyone left before the fork connected; it is being stopped.
-    if (!entry) {
-      try {
-        ws.close(1000);
-      } catch {
-        // Already gone.
-      }
-      return;
-    }
+    if (!entry) return close(ws, 1000);
+    // A fork of this call that is no longer the current one (stopped, or
+    // being stopped) must not feed or replace the current fork's audio.
+    if (fork !== entry.fork) return close(ws, 1008, "unauthorized");
     // A fork socket that connects again replaces the old one, which is
     // closed so it cannot linger.
     if (entry.twilio && entry.twilio !== ws) closeTwilio(entry);

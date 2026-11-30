@@ -245,7 +245,8 @@ router.use("/contacts", contactsRouter);
 router.use("/settings", workspaceSettings);
 router.use("/leads", require("./receptionist/routes"));
 router.use("/call-assist", require("./callAssist/routes"));
-// Owners only: the router itself applies requireOwner.
+// Placing calls (and listening in) is owner-only, route by route; the live
+// routes (Live now, the call view, notes, End call) follow line visibility.
 router.use("/ai-calls", require("./outbound/routes"));
 
 router.get("/", (req, res) => res.send("Twilio VoIP API is running!"));

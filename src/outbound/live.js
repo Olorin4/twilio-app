@@ -19,6 +19,7 @@ const REGISTERED_SEEN_MS = 2 * 60 * 60_000;
 
 const controlsBySid = new Map();
 const metaBySid = new Map(); // callSid -> what the Live now list shows
+const metaExpiry = new Map(); // callSid -> timer dropping an ended call's meta
 const transcripts = new Map(); // callSid -> { entries, expiry }
 const seen = new Map(); // callSid -> expiry timer
 
@@ -32,6 +33,12 @@ function dropTranscript(callSid) {
   transcripts.delete(callSid);
 }
 
+function dropMeta(callSid) {
+  clearTimeout(metaExpiry.get(callSid));
+  metaExpiry.delete(callSid);
+  metaBySid.delete(callSid);
+}
+
 function markSeen(callSid, ms) {
   clearTimeout(seen.get(callSid));
   const timer = setTimeout(() => seen.delete(callSid), ms);
@@ -43,6 +50,8 @@ function markSeen(callSid, ms) {
 // list() returns; a call registered without it still steers but is not listed.
 function register(callSid, controls, meta) {
   controlsBySid.set(callSid, controls);
+  clearTimeout(metaExpiry.get(callSid));
+  metaExpiry.delete(callSid);
   if (meta) metaBySid.set(callSid, meta);
   markSeen(callSid, REGISTERED_SEEN_MS);
   // A transcript published before registering must outlive its pending expiry.
@@ -58,15 +67,21 @@ function get(callSid) {
   return controlsBySid.get(callSid);
 }
 
-// The registered calls of one workspace, newest first.
+// The registered calls of one workspace, newest first. A call that ended is
+// left out even while its meta is kept.
 function list(workspaceId) {
   return [...metaBySid]
-    .filter(([, meta]) => meta.workspaceId === workspaceId)
+    .filter(
+      ([callSid, meta]) =>
+        meta.workspaceId === workspaceId && controlsBySid.has(callSid),
+    )
     .map(([callSid, meta]) => ({ callSid, ...meta }))
     .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
 }
 
-// What register() was given for a call still registered, or undefined.
+// What register() was given, while the call is registered and for as long
+// as its transcript is kept after: the ended call's view still needs its
+// line (an inbound row has none, and call_logs may not have it yet).
 function meta(callSid) {
   return metaBySid.get(callSid);
 }
@@ -102,8 +117,13 @@ function unregister(callSid) {
   // not make it look as if a session ran.
   if (controlsBySid.has(callSid) || seen.has(callSid))
     markSeen(callSid, SEEN_KEEP_MS);
-  controlsBySid.delete(callSid);
-  metaBySid.delete(callSid);
+  const wasRegistered = controlsBySid.delete(callSid);
+  if (wasRegistered && metaBySid.has(callSid)) {
+    clearTimeout(metaExpiry.get(callSid));
+    const timer = setTimeout(() => dropMeta(callSid), TRANSCRIPT_KEEP_MS);
+    timer.unref();
+    metaExpiry.set(callSid, timer);
+  }
   const record = transcripts.get(callSid);
   if (record) scheduleTranscriptExpiry(callSid, record);
   notify(callSid);

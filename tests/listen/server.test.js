@@ -21,7 +21,11 @@ let listen;
 const clients = [];
 
 async function start(overrides = {}) {
-  const live = { events: new EventEmitter(), get: jest.fn(() => ({})) };
+  const live = {
+    events: new EventEmitter(),
+    get: jest.fn(() => ({})),
+    meta: jest.fn(() => ({ workspaceId: "w" })),
+  };
   deps = {
     forks: {
       addListener: jest.fn(),
@@ -118,6 +122,19 @@ describe("browser socket", () => {
     expect(deps.forks.addListener).not.toHaveBeenCalled();
   });
 
+  test('a ticket from another workspace than the call\'s closes with 1000 "call ended"', async () => {
+    await start();
+    deps.live.meta.mockReturnValue({ workspaceId: "another" });
+    const ws = connect(`/ai-calls/listen?ticket=${ticketFor()}`);
+    expect(await closedWith(ws)).toEqual([1000, "call ended"]);
+    expect(deps.live.meta).toHaveBeenCalledWith(sid);
+    // A call with no meta is not one the ticket's workspace can listen to.
+    deps.live.meta.mockReturnValue(undefined);
+    const again = connect(`/ai-calls/listen?ticket=${ticketFor()}`);
+    expect(await closedWith(again)).toEqual([1000, "call ended"]);
+    expect(deps.forks.addListener).not.toHaveBeenCalled();
+  });
+
   test("messages from the tab are ignored", async () => {
     await start();
     const ws = connect(`/ai-calls/listen?ticket=${ticketFor()}`);
@@ -175,9 +192,11 @@ describe("Twilio socket", () => {
     const ws = connect(`/webhooks/${connectionId}/listen/ws`);
     await opened(ws);
     ws.send(JSON.stringify({ event: "connected" }));
-    ws.send(startMessage(deps.forkSecrets.issue({ callSid: sid })));
+    ws.send(startMessage(deps.forkSecrets.issue({ callSid: sid, fork: "f1" })));
     await until(() => deps.forks.twilioConnected.mock.calls.length === 1);
+    // The fork's nonce goes along, for the fork to check it is its own.
     expect(deps.forks.twilioConnected.mock.calls[0][0]).toBe(sid);
+    expect(deps.forks.twilioConnected.mock.calls[0][2]).toBe("f1");
   });
 });
 
@@ -238,10 +257,10 @@ describe("the Twilio fork", () => {
   });
   afterEach(() => delete process.env.TWILIO_WEBHOOK_BASE_URL);
 
-  test("starts a both-tracks fork to the connection's listen socket, with a secret for this call", async () => {
+  test("starts a both-tracks fork to the connection's listen socket, with a secret for this call and fork", async () => {
     const forkSecrets = createTickets();
     const { startStream } = twilioStreams(forkSecrets);
-    const started = await startStream(sid);
+    const started = await startStream(sid, "f1");
     expect(store.numberOfConnection).toHaveBeenCalledWith("w", connectionId);
     expect(getProvider).toHaveBeenCalledWith("w", "number-1");
     expect(calls).toHaveBeenCalledWith(sid);
@@ -255,6 +274,7 @@ describe("the Twilio fork", () => {
     expect(started).toEqual({ sid: `MZ${"3".repeat(32)}`, name: params.name });
     expect(forkSecrets.consume(params["parameter1.value"])).toEqual({
       callSid: sid,
+      fork: "f1",
     });
   });
 

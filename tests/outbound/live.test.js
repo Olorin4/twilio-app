@@ -57,12 +57,30 @@ describe("outbound live registry", () => {
     expect(live.list("W")).toEqual([]);
   });
 
-  test("meta returns what a registered call was given, until it ends", () => {
-    const given = { workspaceId: "W", line: "+15550000001" };
+  test("meta outlives unregister by 60 s, as the transcript does, but leaves the list", () => {
+    const given = { workspaceId: "W", line: "+15550000001", startedAt: "t" };
     live.register("CA1", {}, given);
     expect(live.meta("CA1")).toBe(given);
     live.unregister("CA1");
+    // The ended call's view still knows its line...
+    expect(live.meta("CA1")).toBe(given);
+    // ...but Live now shows only registered calls.
+    expect(live.list("W")).toEqual([]);
+    jest.advanceTimersByTime(59_999);
+    expect(live.meta("CA1")).toBe(given);
+    jest.advanceTimersByTime(1);
     expect(live.meta("CA1")).toBeUndefined();
+  });
+
+  test("registering again keeps the meta past an earlier unregister's expiry", () => {
+    const given = { workspaceId: "W" };
+    live.register("CA1", {}, given);
+    live.unregister("CA1");
+    jest.advanceTimersByTime(30_000);
+    live.register("CA1", {}, given);
+    jest.advanceTimersByTime(60_000);
+    expect(live.meta("CA1")).toBe(given);
+    expect(live.list("W")).toHaveLength(1);
   });
 
   test("register without meta stays out of list but get() works", () => {
