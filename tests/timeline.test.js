@@ -270,6 +270,9 @@ describe("each kind's summary text", () => {
     ["spam", "Spam"],
     ["abandoned", "Hung up"],
     ["failed", "Agent failed"],
+    ["voicemail", "Left a voicemail"],
+    ["no_answer", "No answer"],
+    ["not_interested", "Not interested"],
   ])("outcome %s is labelled %s", (outcome, label) => {
     expect(
       timeline.summarize({ kind: "agent_call", outcome, summary: "Hi" }),

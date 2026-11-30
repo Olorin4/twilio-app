@@ -58,6 +58,10 @@ const OUTCOME_LABELS = {
   spam: "Spam",
   abandoned: "Hung up",
   failed: "Agent failed",
+  // Outcomes of a call the agent placed.
+  voicemail: "Left a voicemail",
+  no_answer: "No answer",
+  not_interested: "Not interested",
 };
 
 const validPhone = (phone) => typeof phone === "string" && PHONE.test(phone);
