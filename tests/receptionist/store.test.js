@@ -295,3 +295,13 @@ test("a member who may see the agent's line sees its outbound call", async () =>
   );
   expect(params.slice(-3)).toEqual([null, ["+15550000001"], false]);
 });
+
+test("saveMemorySnapshot stores the memory an inbound agent used on its call", async () => {
+  pool.query.mockResolvedValue({ rowCount: 1 });
+  await store.saveMemorySnapshot(sid, "<history>\nx\n</history>");
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(
+    /UPDATE receptionist_calls SET memory_snapshot = \$2 WHERE call_sid = \$1/,
+  );
+  expect(params).toEqual([sid, "<history>\nx\n</history>"]);
+});

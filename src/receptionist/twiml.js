@@ -6,7 +6,7 @@ const {
 } = require("twilio");
 const { getConfig, sayOptions } = require("./config");
 const { decideRoute, resolveProfile } = require("./routing");
-const { callableNumber } = require("./phone");
+const { callableNumber, VERIFIED_CALLER } = require("./phone");
 const store = require("./store");
 const tokens = require("./tokens");
 const { IRON_WING_WORKSPACE_ID } = require("../workspaceContext");
@@ -63,12 +63,12 @@ function relayTwiml({
 
 // Past this, the agent answers without the caller's notes rather than wait.
 const NOTES_TIMEOUT_MS = 300;
-// The only STIR/SHAKEN verdict that proves the caller owns the number. Any
-// other caller ID can be spoofed, and the notes would then go to a stranger.
-const VERIFIED_CALLER = "TN-Validation-Passed-A";
 
 // The saved contact's notes for the agent (spec section 2), or "" for an
-// unknown or unverified caller, or a read that fails or takes too long.
+// unknown or unverified caller (only attestation A proves the caller owns
+// the number; any other caller ID can be spoofed, and the notes would then go
+// to a stranger), a number two or more saved contacts share (the notes could
+// be someone else's), or a read that fails or takes too long.
 // Never throws and never waits past NOTES_TIMEOUT_MS: notes are not worth
 // failing or delaying a call over.
 async function callerNotesFor(workspaceId, body) {
@@ -79,8 +79,13 @@ async function callerNotesFor(workspaceId, body) {
     timer = setTimeout(() => resolve(""), NOTES_TIMEOUT_MS);
   });
   const read = Promise.resolve()
-    .then(() => store.findContact(workspaceId, body.From))
-    .then((contact) => contact?.notes || "")
+    .then(() =>
+      Promise.all([
+        store.findContact(workspaceId, body.From),
+        store.countContacts(workspaceId, body.From),
+      ]),
+    )
+    .then(([contact, count]) => (count === 1 && contact?.notes) || "")
     .catch((error) => {
       console.error("Receptionist caller notes unavailable:", error.message);
       return "";
@@ -143,8 +148,16 @@ async function agentTwiml({ body, provider, connection }) {
     }
     return relayTwiml({
       // Only a saved contact's notes are carried; the session reads a
-      // missing value as no notes.
-      token: tokens.mint(callerNotes ? { ...context, callerNotes } : context),
+      // missing value as no notes. With memory on, the caller ID's
+      // attestation goes too: the session loads memory only for a verified
+      // caller (spec section 5).
+      token: tokens.mint({
+        ...context,
+        ...(callerNotes ? { callerNotes } : {}),
+        ...(config.memoryEnabled && typeof body.StirVerstat === "string"
+          ? { stirVerstat: body.StirVerstat }
+          : {}),
+      }),
       connectionId: context.connectionId,
       config,
       baseUrl,

@@ -398,6 +398,15 @@ async function saveCosts(callSid, { usage, claudeCost, relayCost } = {}) {
   );
 }
 
+// What an inbound agent knew about the caller (spec section 5): the
+// <history> its session used, kept for audit and never shown in the app.
+async function saveMemorySnapshot(callSid, text) {
+  await pool.query(
+    "UPDATE receptionist_calls SET memory_snapshot = $2 WHERE call_sid = $1",
+    [callSid, text],
+  );
+}
+
 // Removes the record of a call that was never handed to the agent after all.
 async function discardCall(callSid) {
   await pool.query(
@@ -429,4 +438,5 @@ module.exports = {
   updateSummary,
   discardCall,
   saveCosts,
+  saveMemorySnapshot,
 };

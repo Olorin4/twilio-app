@@ -7,6 +7,7 @@ jest.mock("../../src/receptionist/store", () => ({
   startCall: jest.fn(),
   finishCall: jest.fn(),
   findContact: jest.fn(),
+  countContacts: jest.fn(),
   discardCall: jest.fn(),
 }));
 jest.mock("../../src/receptionist/routing", () => ({
@@ -76,10 +77,12 @@ beforeEach(() => {
   jest.spyOn(console, "error").mockImplementation(() => {});
   jest.spyOn(console, "log").mockImplementation(() => {});
   resolveProfile.mockResolvedValue(jack);
+  store.countContacts.mockResolvedValue(1);
 });
 afterEach(() => {
   delete process.env.TWILIO_WEBHOOK_BASE_URL;
   delete process.env.RECEPTIONIST_ENABLED;
+  delete process.env.MEMORY_ENABLED;
   delete process.env.RECEPTIONIST_SAY_VOICE;
   jest.useRealTimers();
   jest.restoreAllMocks();
@@ -401,6 +404,71 @@ describe("agentTwiml", () => {
     const token = /name="token" value="([^"]+)"/.exec(xml)[1];
     expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
     expect(store.discardCall).not.toHaveBeenCalled();
+  });
+
+  test("a number shared by several saved contacts carries no notes", async () => {
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    for (const count of [0, 2, 3]) {
+      store.findContact.mockResolvedValueOnce({ name: "F", notes: "Known." });
+      store.countContacts.mockResolvedValueOnce(count);
+      const xml = await agentTwiml({ body: verified });
+      const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+      expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
+    }
+    expect(store.countContacts).toHaveBeenCalledWith(ws, body.From);
+    // A failing count is no notes, never an error.
+    store.findContact.mockResolvedValueOnce({ name: "F", notes: "Known." });
+    store.countContacts.mockRejectedValueOnce(new Error("db down"));
+    const xml = await agentTwiml({ body: verified });
+    const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
+  });
+
+  test("a hung contact count gives up within the notes' 300 ms", async () => {
+    jest.useFakeTimers();
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    store.findContact.mockResolvedValueOnce({ name: "F", notes: "Known." });
+    store.countContacts.mockReturnValueOnce(new Promise(() => {}));
+    let xml;
+    agentTwiml({ body: verified }).then((value) => (xml = value));
+    await jest.advanceTimersByTimeAsync(300);
+    expect(xml).toContain("<ConversationRelay");
+    const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
+  });
+
+  test("with memory on the token carries the caller ID's attestation", async () => {
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    process.env.MEMORY_ENABLED = "true";
+    store.findContact.mockResolvedValueOnce(null);
+    let xml = await agentTwiml({ body: verified });
+    let token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid)).toEqual({
+      callSid: sid,
+      workspaceId: ws,
+      connectionId: null,
+      from: body.From,
+      agentProfileId: jackId,
+      stirVerstat: "TN-Validation-Passed-A",
+    });
+    // The call row is opened exactly as before.
+    expect(store.startCall).toHaveBeenLastCalledWith({
+      callSid: sid,
+      workspaceId: ws,
+      connectionId: null,
+      from: body.From,
+      agentProfileId: jackId,
+    });
+    // No attestation, nothing carried.
+    xml = await agentTwiml({ body });
+    token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid)).not.toHaveProperty("stirVerstat");
+    // With memory off the token is 3a's.
+    delete process.env.MEMORY_ENABLED;
+    store.findContact.mockResolvedValueOnce(null);
+    xml = await agentTwiml({ body: verified });
+    token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid)).not.toHaveProperty("stirVerstat");
   });
 
   test("a call with no profile is routed with none and gets null", async () => {

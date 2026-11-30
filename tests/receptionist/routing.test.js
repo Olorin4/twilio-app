@@ -10,7 +10,11 @@ jest.mock("../../src/agentProfiles", () => ({
   getProfile: jest.fn(),
   getDefaultProfile: jest.fn(),
 }));
+jest.mock("../../src/memory/outreachContext", () => ({
+  isOpenProspect: jest.fn(),
+}));
 const pool = require("../../src/db");
+const { isOpenProspect } = require("../../src/memory/outreachContext");
 const { getAssistantSettings } = require("../../src/assistantSettings");
 const store = require("../../src/receptionist/store");
 const { getProfile, getDefaultProfile } = require("../../src/agentProfiles");
@@ -68,6 +72,7 @@ beforeEach(() => {
   store.countAgentCalls.mockResolvedValue(0);
   getProfile.mockResolvedValue(null);
   getDefaultProfile.mockResolvedValue(null);
+  isOpenProspect.mockResolvedValue(false);
 });
 
 describe("decideRoute", () => {
@@ -243,6 +248,105 @@ describe("decideRoute", () => {
       await decideRoute({ ...base, from: "+266696687", config: on() }),
     ).toEqual({ agent: true, reason: "ok" });
     expect(pool.query).not.toHaveBeenCalled();
+  });
+});
+
+// Phase 3b, spec section 6: with memory on, a saved contact who is a
+// returning prospect (an open deal in the kept outreach copy) reaches Jack.
+describe("Main's routing with memory", () => {
+  const memoryOn = () => on({ memoryEnabled: true });
+  const saved = () => pool.query.mockResolvedValue({ rows: [{}] });
+  afterEach(() => jest.useRealTimers());
+
+  test("open-deal saved contact goes to Jack", async () => {
+    saved();
+    isOpenProspect.mockResolvedValue(true);
+    expect(await decideRoute({ ...base, config: memoryOn() })).toEqual({
+      agent: true,
+      reason: "prospect",
+    });
+    expect(isOpenProspect).toHaveBeenCalledWith(IRON_WING, base.from);
+    // The daily limit still applies to a prospect.
+    expect(store.countAgentCalls).toHaveBeenCalledWith(base.from, JACK_ID);
+    store.countAgentCalls.mockResolvedValue(3);
+    expect(await decideRoute({ ...base, config: memoryOn() })).toEqual({
+      agent: false,
+      reason: "limit",
+    });
+  });
+
+  test("won or missing copy keeps a saved contact on the softphone", async () => {
+    saved();
+    // isOpenProspect is false for a won or lost deal, no deal, no kept copy,
+    // or an ambiguous one.
+    isOpenProspect.mockResolvedValue(false);
+    expect(await decideRoute({ ...base, config: memoryOn() })).toEqual({
+      agent: false,
+      reason: "contact",
+    });
+    expect(isOpenProspect).toHaveBeenCalledTimes(1);
+    expect(store.countAgentCalls).not.toHaveBeenCalled();
+  });
+
+  test("a failing prospect check keeps a saved contact on the softphone", async () => {
+    saved();
+    isOpenProspect.mockRejectedValue(new Error("db down"));
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    expect(await decideRoute({ ...base, config: memoryOn() })).toEqual({
+      agent: false,
+      reason: "contact",
+    });
+    // A fixed line: an error could name the number.
+    expect(error).toHaveBeenCalledWith(
+      "Receptionist prospect check failed; routing as before.",
+    );
+    error.mockRestore();
+  });
+
+  test("a hung prospect check gives up after 300 ms and rings the softphone", async () => {
+    jest.useFakeTimers();
+    saved();
+    isOpenProspect.mockReturnValue(new Promise(() => {}));
+    const error = jest.spyOn(console, "error").mockImplementation(() => {});
+    let route;
+    decideRoute({ ...base, config: memoryOn() }).then((r) => (route = r));
+    await jest.advanceTimersByTimeAsync(299);
+    expect(route).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(route).toEqual({ agent: false, reason: "contact" });
+    error.mockRestore();
+  });
+
+  test("routing ignores memory when disabled", async () => {
+    saved();
+    isOpenProspect.mockResolvedValue(true);
+    expect(await decideRoute({ ...base, config: on() })).toEqual({
+      agent: false,
+      reason: "contact",
+    });
+    expect(isOpenProspect).not.toHaveBeenCalled();
+  });
+
+  test("unsaved callers and other kinds are not checked", async () => {
+    // Not saved: Jack, as today, without a prospect check.
+    expect(await decideRoute({ ...base, config: memoryOn() })).toEqual({
+      agent: true,
+      reason: "ok",
+    });
+    // A dispatcher already answers saved contacts.
+    saved();
+    expect(
+      await decideRoute({
+        ...onOther,
+        profile: dispatcher,
+        config: memoryOn(),
+      }),
+    ).toEqual({ agent: true, reason: "ok" });
+    // A withheld number is never looked up.
+    expect(
+      await decideRoute({ ...base, from: "anonymous", config: memoryOn() }),
+    ).toEqual({ agent: true, reason: "ok" });
+    expect(isOpenProspect).not.toHaveBeenCalled();
   });
 });
 

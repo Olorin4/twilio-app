@@ -9,6 +9,7 @@ exactly this call. */
 const twilio = require("twilio");
 const { WebSocketServer, WebSocket } = require("ws");
 const { getConfig } = require("./config");
+const { callableNumber, VERIFIED_CALLER } = require("./phone");
 
 const WS_PATH = /^\/(?:webhooks\/([0-9a-f-]{36})\/)?receptionist\/ws$/i;
 const POLICY_VIOLATION = 1008;
@@ -56,6 +57,15 @@ function attach(httpServer, deps = {}) {
     discardCall = (callSid) => require("./store").discardCall(callSid),
     getProfile = (id) => require("../agentProfiles").getProfile(id),
     live = require("../outbound/live"),
+    // Phase 3b memory, required lazily like finalize.
+    buildMemory = (...args) =>
+      require("../memory/buildMemory").buildMemory(...args),
+    getOutreachContext = (...args) =>
+      require("../memory/outreachContext").getOutreachContext(...args),
+    refreshOutreach = (...args) =>
+      require("../memory/outreachContext").refreshInBackground(...args),
+    saveMemorySnapshot = (...args) =>
+      require("./store").saveMemorySnapshot(...args),
     setupTimeoutMs = 5000,
     profileTimeoutMs = 3000,
   } = deps;
@@ -102,6 +112,22 @@ function attach(httpServer, deps = {}) {
     }
   }
 
+  // An inbound caller's <history>, from local data and the kept outreach
+  // copy only: never a fetch while the caller waits. A kept copy that cannot
+  // be read leaves the outreach part out, not the whole memory. The session
+  // bounds the whole load (1.5 s); buildMemory never throws.
+  async function loadInboundMemory(workspaceId, phone, timeZone) {
+    const outreach = await Promise.resolve()
+      .then(() => getOutreachContext(workspaceId, phone))
+      .catch(() => {
+        console.error(
+          "Receptionist outreach copy unavailable; memory without it.",
+        );
+        return null;
+      });
+    return buildMemory({ workspaceId, phone, outreach, timeZone });
+  }
+
   function onConnection(ws) {
     let session = null;
     // While the profile loads: the messages that arrive meanwhile, in order.
@@ -120,6 +146,14 @@ function attach(httpServer, deps = {}) {
       const direction = context.direction || "inbound";
       const outbound = direction === "outbound";
       const sid = context.callSid;
+      // Inbound memory (spec section 5): only with memory on, and only for a
+      // caller ID verified with attestation A; anyone else could be posing
+      // as the number.
+      const phone = !outbound && callableNumber(context.from);
+      const remember =
+        Boolean(phone) &&
+        config.memoryEnabled &&
+        context.stirVerstat === VERIFIED_CALLER;
       let agent = failingAgent;
       let activeClient = null;
       try {
@@ -144,8 +178,30 @@ function attach(httpServer, deps = {}) {
         context,
         profile,
         direction,
-        // The <history> block the call was placed with (outbound only so far).
-        memory: context.memory || null,
+        // A verified inbound caller's memory loads while the greeting plays;
+        // a call the agent placed carries the <history> it was placed with.
+        memory: remember
+          ? {
+              load: () =>
+                loadInboundMemory(
+                  context.workspaceId,
+                  phone,
+                  config.hours.timeZone,
+                ),
+            }
+          : context.memory || null,
+        // Stores what the agent knew on the call row. The session catches
+        // only a synchronous throw, so the write's own failure is caught
+        // here, with a fixed line: an error could name the number.
+        onMemory: remember
+          ? (text) => {
+              Promise.resolve()
+                .then(() => saveMemorySnapshot(sid, text))
+                .catch(() =>
+                  console.error("Receptionist memory snapshot not saved."),
+                );
+            }
+          : undefined,
         // The owner's live view of a call the agent placed.
         onTranscript: outbound
           ? (entries) => live.publishTranscript(sid, entries)
@@ -156,6 +212,17 @@ function attach(httpServer, deps = {}) {
             .then(() => finalize(result, context, { client: activeClient }))
             .catch((error) =>
               console.error("Receptionist finalize failed:", error.message),
+            )
+            // Then, with memory on, the kept outreach copy of an inbound
+            // caller is refreshed in the background, so the next call finds
+            // it current. It never holds up finalize, and refreshInBackground
+            // calls outreach only for Iron Wing.
+            .then(() => {
+              if (phone && config.memoryEnabled)
+                refreshOutreach(context.workspaceId, phone);
+            })
+            .catch(() =>
+              console.error("Receptionist outreach refresh failed."),
             );
         },
       });

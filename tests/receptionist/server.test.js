@@ -561,3 +561,223 @@ describe("outbound calls", () => {
     expect(deps.discardCall).not.toHaveBeenCalled();
   });
 });
+
+// Phase 3b, spec section 5: a verified inbound caller's history is loaded
+// from local data while the greeting plays.
+describe("inbound memory", () => {
+  const VERIFIED = "TN-Validation-Passed-A";
+  const outreach = { context: { found: true }, stale: false, fetchedAt: null };
+  const memoryText = "<history>\n[Nov 28] Email from Francisco: Hi\n</history>";
+  const withAttestation = (stirVerstat) => ({
+    consume: jest.fn((token, callSid) =>
+      token === "good" && callSid === sid ? { ...context, stirVerstat } : null,
+    ),
+  });
+  const memoryDeps = (overrides = {}) => ({
+    buildMemory: jest.fn().mockResolvedValue(memoryText),
+    getOutreachContext: jest.fn().mockResolvedValue(outreach),
+    refreshOutreach: jest.fn(),
+    saveMemorySnapshot: jest.fn().mockResolvedValue(),
+    ...overrides,
+  });
+  beforeEach(() => {
+    process.env.MEMORY_ENABLED = "true";
+  });
+  afterEach(() => {
+    delete process.env.MEMORY_ENABLED;
+  });
+
+  async function started(overrides) {
+    await listen({ ...memoryDeps(), ...overrides });
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    await until(() => sessions.length === 1);
+    return { ws, session: sessions[0] };
+  }
+
+  test("inbound A-attested call loads memory and snapshots it", async () => {
+    const { ws, session } = await started({
+      tokens: withAttestation(VERIFIED),
+    });
+    expect(typeof session.options.memory.load).toBe("function");
+    expect(await session.options.memory.load()).toBe(memoryText);
+    // The kept copy only: never a fresh fetch while the caller waits.
+    expect(deps.getOutreachContext).toHaveBeenCalledWith(
+      context.workspaceId,
+      context.from,
+    );
+    expect(deps.buildMemory).toHaveBeenCalledWith({
+      workspaceId: context.workspaceId,
+      phone: context.from,
+      outreach,
+      timeZone: "America/New_York",
+    });
+    // The memory the session used is stored on the call row.
+    session.options.onMemory(memoryText);
+    await until(() => deps.saveMemorySnapshot.mock.calls.length === 1);
+    expect(deps.saveMemorySnapshot).toHaveBeenCalledWith(sid, memoryText);
+    ws.close();
+  });
+
+  test("a failing kept-copy read still builds the phone-app history", async () => {
+    const { ws, session } = await started({
+      tokens: withAttestation(VERIFIED),
+      getOutreachContext: jest.fn().mockRejectedValue(new Error("db down")),
+    });
+    expect(await session.options.memory.load()).toBe(memoryText);
+    expect(deps.buildMemory).toHaveBeenCalledWith(
+      expect.objectContaining({ outreach: null }),
+    );
+    expect(console.error).toHaveBeenCalledWith(
+      "Receptionist outreach copy unavailable; memory without it.",
+    );
+    ws.close();
+  });
+
+  test("a failing snapshot write is logged with a fixed line, never thrown", async () => {
+    const { ws, session } = await started({
+      tokens: withAttestation(VERIFIED),
+      saveMemorySnapshot: jest
+        .fn()
+        .mockRejectedValue(new Error("+15551230009")),
+    });
+    expect(() => session.options.onMemory(memoryText)).not.toThrow();
+    await until(() =>
+      console.error.mock.calls.some(
+        ([line]) => line === "Receptionist memory snapshot not saved.",
+      ),
+    );
+    expect(JSON.stringify(console.error.mock.calls)).not.toContain(
+      context.from,
+    );
+    ws.close();
+  });
+
+  test("inbound B-attested call gets no memory", async () => {
+    for (const stirVerstat of [
+      "TN-Validation-Passed-B",
+      "TN-Validation-Passed-C",
+      "No-TN-Validation",
+      undefined,
+    ]) {
+      const { ws, session } = await started({
+        tokens: withAttestation(stirVerstat),
+      });
+      expect(session.options.memory).toBeNull();
+      expect(session.options.onMemory).toBeUndefined();
+      ws.close();
+      for (const c of clients.splice(0)) c.terminate();
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+      server = null;
+    }
+    expect(deps.buildMemory).not.toHaveBeenCalled();
+  });
+
+  test("with memory off an A-attested call gets none", async () => {
+    delete process.env.MEMORY_ENABLED;
+    const { ws, session } = await started({
+      tokens: withAttestation(VERIFIED),
+    });
+    expect(session.options.memory).toBeNull();
+    expect(session.options.onMemory).toBeUndefined();
+    ws.close();
+  });
+
+  test("a real session puts the memory first and snapshots it", async () => {
+    const runTurn = jest.fn(async (history) => ({
+      history,
+      spoken: "Hi.",
+      end: null,
+      carrier: null,
+      failed: false,
+    }));
+    await listen({
+      ...memoryDeps(),
+      tokens: withAttestation(VERIFIED),
+      createSession: realSession,
+      createAgent: jest.fn(() => ({ prewarm: async () => {}, runTurn })),
+    });
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    ws.send(JSON.stringify({ type: "prompt", voicePrompt: "hi", last: true }));
+    await until(() => runTurn.mock.calls.length === 1);
+    const first = runTurn.mock.calls[0][0][0].content;
+    expect(first[0]).toEqual(
+      expect.objectContaining({ type: "text", text: memoryText }),
+    );
+    expect(first[1].text).toMatch(/^<call_context>/);
+    await until(() => deps.saveMemorySnapshot.mock.calls.length === 1);
+    expect(deps.saveMemorySnapshot).toHaveBeenCalledWith(sid, memoryText);
+    ws.close();
+  });
+
+  test("background refresh after an inbound agent call", async () => {
+    let finishFinalize;
+    const { ws, session } = await started({
+      // Not attested: the refresh does not depend on the caller ID's proof.
+      tokens: withAttestation(undefined),
+      finalize: jest.fn(() => new Promise((done) => (finishFinalize = done))),
+    });
+    const result = { callSid: sid, outcome: "lead", transcript: [] };
+    session.options.onFinished(result);
+    await until(() => deps.finalize.mock.calls.length === 1);
+    // Finalize runs first and is never held up by the refresh.
+    expect(deps.refreshOutreach).not.toHaveBeenCalled();
+    finishFinalize();
+    await until(() => deps.refreshOutreach.mock.calls.length === 1);
+    expect(deps.refreshOutreach).toHaveBeenCalledWith(
+      context.workspaceId,
+      context.from,
+    );
+    ws.close();
+  });
+
+  test("a failed finalize still refreshes, and a throwing refresh is contained", async () => {
+    const { ws, session } = await started({
+      finalize: jest.fn().mockRejectedValue(new Error("boom")),
+      refreshOutreach: jest.fn(() => {
+        throw new Error("+15551230009");
+      }),
+    });
+    expect(() => session.options.onFinished({ callSid: sid })).not.toThrow();
+    await until(() => deps.refreshOutreach.mock.calls.length === 1);
+    await until(() =>
+      console.error.mock.calls.some(
+        ([line]) => line === "Receptionist outreach refresh failed.",
+      ),
+    );
+    ws.close();
+  });
+
+  test("no refresh with memory off, for an outbound call, or a withheld number", async () => {
+    const cases = [
+      { env: undefined, ctx: context },
+      { env: "true", ctx: { ...context, direction: "outbound" } },
+      { env: "true", ctx: { ...context, from: "anonymous" } },
+    ];
+    for (const { env, ctx } of cases) {
+      if (env) process.env.MEMORY_ENABLED = env;
+      else delete process.env.MEMORY_ENABLED;
+      const { ws, session } = await started({
+        tokens: {
+          consume: jest.fn((token, callSid) =>
+            token === "good" && callSid === sid ? ctx : null,
+          ),
+        },
+      });
+      session.options.onFinished({ callSid: sid });
+      await until(() => deps.finalize.mock.calls.length === 1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(deps.refreshOutreach).not.toHaveBeenCalled();
+      ws.close();
+      for (const c of clients.splice(0)) c.terminate();
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+      server = null;
+      require("../../src/outbound/live").unregister(sid);
+    }
+  });
+});

@@ -17,4 +17,9 @@ function callableNumber(value) {
   return E164.test(number) && !WITHHELD.has(number) ? number : null;
 }
 
-module.exports = { callableNumber };
+// The only STIR/SHAKEN verdict that proves the caller owns the number. Any
+// other caller ID can be spoofed, so nothing private about the number (caller
+// notes, memory) may follow it.
+const VERIFIED_CALLER = "TN-Validation-Passed-A";
+
+module.exports = { callableNumber, VERIFIED_CALLER };

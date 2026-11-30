@@ -7,6 +7,7 @@ const { getAssistantSettings } = require("../assistantSettings");
 const { getProfile, getDefaultProfile } = require("../agentProfiles");
 const { callableNumber } = require("./phone");
 const { IRON_WING_WORKSPACE_ID } = require("../workspaceContext");
+const { isOpenProspect } = require("../memory/outreachContext");
 
 // The agent profile that should answer a call to this number, or null for
 // today's path. The legacy /voice route (no provider, or the legacy provider)
@@ -55,18 +56,54 @@ async function decideRoute({ from, to, provider, config, profile }) {
 
   // A saved contact is someone the business already knows, so a receptionist
   // hands them to a person. Dispatcher and support lines exist to take those
-  // very callers.
+  // very callers. With memory on, a saved contact who is a returning
+  // prospect is the exception and reaches the agent (spec section 6).
+  let prospect = false;
   if (profile.kind === "receptionist" && callableNumber(caller)) {
     const contact = await pool.query(
       "SELECT 1 FROM phone_contacts WHERE workspace_id = $1 AND phone = $2 LIMIT 1",
       [workspaceId, caller],
     );
-    if (contact.rows.length) return no("contact");
+    if (contact.rows.length) {
+      prospect =
+        config.memoryEnabled && (await returningProspect(workspaceId, caller));
+      if (!prospect) return no("contact");
+    }
   }
   const limit = profile.dailyLimit ?? config.dailyLimit;
   if ((await store.countAgentCalls(caller, profile.id)) >= limit)
     return no("limit");
-  return { agent: true, reason: "ok" };
+  return { agent: true, reason: prospect ? "prospect" : "ok" };
+}
+
+// Past this, a saved contact rings the softphone rather than wait.
+const PROSPECT_TIMEOUT_MS = 300;
+
+// Whether the kept outreach copy shows an open deal for this number (local
+// data only; Twilio is waiting). A slow or failing check is false, which is
+// today's path. Never throws. Lines are fixed: an error could name the number.
+async function returningProspect(workspaceId, phone) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      console.error(
+        "Receptionist prospect check timed out; routing as before.",
+      );
+      resolve(false);
+    }, PROSPECT_TIMEOUT_MS);
+  });
+  const check = Promise.resolve()
+    .then(() => isOpenProspect(workspaceId, phone))
+    .then((open) => open === true)
+    .catch(() => {
+      console.error("Receptionist prospect check failed; routing as before.");
+      return false;
+    });
+  try {
+    return await Promise.race([check, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 module.exports = { decideRoute, resolveProfile };
