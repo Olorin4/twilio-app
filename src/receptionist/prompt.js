@@ -37,7 +37,7 @@ function preamble({
   const disclosure =
     aiDisclosure === "in_greeting"
       ? outbound
-        ? "You are an AI assistant, and your opening sentence tells them so; never say or imply"
+        ? "You are an AI assistant, and your opening sentence must say so; never say or imply"
         : "You are an AI assistant, and your greeting has told the caller so; never say or imply"
       : outbound
         ? "You are an AI assistant. Your opening does not say so, and you do not need to bring it up, but never say or imply"

@@ -530,7 +530,7 @@ describe("per-direction prompt", () => {
   test("outbound disclosure follows outboundAiDisclosure", () => {
     const base = { ...JACK, aiDisclosure: "when_asked" };
     expect(buildFor(base, "outbound")[0].text).toContain(
-      "your opening sentence tells them so",
+      "your opening sentence must say so",
     );
     expect(
       buildFor({ ...base, outboundAiDisclosure: "when_asked" }, "outbound")[0]
