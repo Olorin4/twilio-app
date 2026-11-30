@@ -74,6 +74,9 @@ describe("refreshStages", () => {
     expect(client.fetchStages.mock.calls.map((c) => c[0].length)).toEqual([
       500, 500, 200,
     ]);
+    // Outreach allows itself 15 s for 500 phones; the client waits longer.
+    for (const [, options] of client.fetchStages.mock.calls)
+      expect(options).toEqual({ timeoutMs: 20000 });
     expect(ctx.saveStages).toHaveBeenCalledTimes(3);
     expect(ctx.saveStages.mock.calls[0][0]).toBe(ws);
     expect(out).toEqual({ fetched: 1200, failedBatches: 0 });

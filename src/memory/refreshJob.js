@@ -9,6 +9,8 @@ const intake = require("../outreachIntake/config");
 const { getConfig } = require("../receptionist/config");
 
 const BATCH_SIZE = 500;
+// Outreach allows itself 15 s for a batch of 500; wait a little longer.
+const STAGES_TIMEOUT_MS = 20000;
 const ZONE = "America/New_York";
 const RUN_HOUR = 3;
 
@@ -75,7 +77,9 @@ async function refreshStages(workspaceId) {
   for (let i = 0; i < phones.length; i += BATCH_SIZE) {
     const batch = phones.slice(i, i + BATCH_SIZE);
     try {
-      const results = await client.fetchStages(batch);
+      const results = await client.fetchStages(batch, {
+        timeoutMs: STAGES_TIMEOUT_MS,
+      });
       await saveStages(workspaceId, results);
       fetched += batch.length;
     } catch {

@@ -8,6 +8,9 @@ const intake = require("../src/outreachIntake/config");
 const { getConfig } = require("../src/receptionist/config");
 const { getOutreachContext } = require("../src/memory/outreachContext");
 
+// Longer than outreach's own route limit; no caller is waiting here.
+const TIMEOUT_MS = 12000;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function backfill({ workspaceId, db = pool, delayMs = 1000 } = {}) {
@@ -21,7 +24,7 @@ async function backfill({ workspaceId, db = pool, delayMs = 1000 } = {}) {
     const { context, stale } = await getOutreachContext(
       workspaceId,
       rows[i].phone,
-      { fresh: true },
+      { fresh: true, timeoutMs: TIMEOUT_MS },
     );
     // A stale answer fell back to the kept copy: the fetch failed.
     if (stale || !context) counts.failed += 1;
