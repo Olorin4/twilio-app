@@ -211,11 +211,16 @@ suite("Users schema and store against PostgreSQL", () => {
           kind text, initiated_at timestamptz, completed_at timestamptz);
         CREATE TABLE receptionist_calls (
           call_sid text, claude_cost numeric, relay_cost numeric,
-          ended_at timestamptz);
+          ended_at timestamptz,
+          direction text NOT NULL DEFAULT 'inbound', brief text,
+          caller_notes_snapshot text, placed_by uuid, answered_by text,
+          owner_notes jsonb, memory_snapshot text);
         CREATE TABLE driver (
           id int, first_name text, last_name text, company_id int);
         CREATE TABLE company (id int, name text);
-        CREATE TABLE phone_contacts (workspace_id uuid, phone text, name text);
+        CREATE TABLE phone_contacts (
+          id uuid NOT NULL DEFAULT gen_random_uuid(),
+          workspace_id uuid, phone text, name text);
         CREATE TABLE activity_view_settings (
           id boolean PRIMARY KEY, tracking_started_at timestamp);
         CREATE TABLE activity_views (kind text, item_id bigint);
