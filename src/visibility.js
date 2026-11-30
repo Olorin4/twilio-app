@@ -127,32 +127,34 @@ async function lineScope(user, workspaceId) {
 }
 
 /* The scope an AI agent's memory is read with (Phase 3b). The agent is not a
-user, so it is not filtered by assignment: it is an owner's scope (all: true)
-that hides every personal line, whoever answers it, and the softphone calls
-of everyone assigned to one when the line they used is unknown. It has no own
-calls (clientPrefix null). */
+user, so it is not filtered by assignment, but it is an allow-list, shaped
+like a member's scope (all: false): it sees the workspace's current lines
+that are not personal (a number personal anywhere is left out) and the legacy
+shared numbers. History on a personal, released or unknown line is left out
+by default. It has no own calls (clientPrefix null), so a softphone (client:)
+row shows only when the line it used is known and visible. numbers holds
+every current line, so a text's direction and line are judged as usual. */
 async function agentScope(workspaceId) {
   const { rows } = await pool.query(SCOPE_SQL, [workspaceId]);
-  const personal = rows.filter((row) => row.personal);
-  const hidden = [...new Set(personal.map((row) => row.phone_number))];
-  const hiddenClients = [
-    ...new Set(
-      personal.flatMap((row) =>
-        row.assignees.map(
-          (assignee) =>
-            `client:${identityFor({ id: assignee }, { id: row.connection_id })}`,
-        ),
-      ),
-    ),
-  ];
+  const personal = new Set(
+    rows.filter((row) => row.personal).map((row) => row.phone_number),
+  );
   const legacy = legacyNumbers(workspaceId).filter(
     (number) => !rows.some((row) => row.phone_number === number),
   );
+  const visible = [
+    ...new Set([
+      ...rows
+        .map((row) => row.phone_number)
+        .filter((number) => !personal.has(number)),
+      ...legacy,
+    ]),
+  ];
   return {
-    all: true,
-    hidden,
-    hiddenClients,
-    visible: [],
+    all: false,
+    hidden: [],
+    hiddenClients: [],
+    visible,
     numbers: [...new Set([...rows.map((row) => row.phone_number), ...legacy])],
     clientPrefix: null,
   };

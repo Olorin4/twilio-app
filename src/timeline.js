@@ -159,8 +159,14 @@ const columns = ({
     ${assistSummary} AS assist_summary, ${notes} AS notes,
     ${callSid} AS call_sid, ${assist} AS assist`;
 
-function timelineQuery(conditions) {
+/* identityOnly keeps only AI calls whose from_number (the other party, in
+both directions) is the phone, leaving out those matched by a callback
+number the caller only stated (agent memory must not take them in). */
+function timelineQuery(conditions, { identityOnly = false } = {}) {
   const [calls, texts, agents, assists] = conditions;
+  const agentMatch = identityOnly
+    ? "c.from_number = $3"
+    : "(c.from_number = $3 OR c.callback_number = $3)";
   const outbound = `(${CALL_OUTGOING} OR cl.direction LIKE 'outbound%')`;
   return `SELECT t.kind, t.id,
       to_char(t.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,
@@ -206,7 +212,7 @@ function timelineQuery(conditions) {
         })}
       FROM receptionist_calls c
       WHERE c.workspace_id = $2
-        AND (c.from_number = $3 OR c.callback_number = $3)
+        AND ${agentMatch}
         AND (c.ended_at IS NOT NULL OR c.started_at < now() - interval '15 minutes')
         AND ${agents.sql}
       UNION ALL
@@ -313,9 +319,17 @@ const entryFor = (row) => ({
 
 /* { contact, entries, next } for one phone in one workspace, as the viewer
 with this scope (from lineScope) may see it. cursor is the opaque string
-from a previous page's next; limit defaults to 20, at most 50. Bad input
-throws a TimelineInputError before any query. */
-async function contactTimeline({ scope, workspaceId, phone, cursor, limit }) {
+from a previous page's next; limit defaults to 20, at most 50. identityOnly
+(agent memory) leaves out AI calls matched only by a stated callback number.
+Bad input throws a TimelineInputError before any query. */
+async function contactTimeline({
+  scope,
+  workspaceId,
+  phone,
+  cursor,
+  limit,
+  identityOnly = false,
+}) {
   const input = parseInput({ phone, cursor, limit });
   const conditions = branchConditions(scope);
   const params = [
@@ -335,7 +349,7 @@ async function contactTimeline({ scope, workspaceId, phone, cursor, limit }) {
        WHERE workspace_id = $1 AND phone = $2 ORDER BY lower(name) LIMIT 1`,
       [workspaceId, input.phone],
     ),
-    pool.query(timelineQuery(conditions), params),
+    pool.query(timelineQuery(conditions, { identityOnly }), params),
   ]);
   const rows = timelineResult.rows;
   const page = rows.slice(0, input.limit);

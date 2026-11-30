@@ -1,24 +1,31 @@
 /* The memory an AI agent gets about the person on a call (Phase 3b, spec
 section 3): one <history> block of past contact, assembled from
-- the caller notes, when exactly one saved contact has the number;
 - the number's phone-app timeline in the workspace (calls, AI calls with
   their summary and brief answers, Live Assist summaries and notes, texts),
-  read with agentScope, so history on personal lines never reaches an agent;
+  read with agentScope, an allow-list of the shared lines, so history on
+  personal, released or unknown lines never reaches an agent. AI calls are
+  taken only by the number they were with, never by a callback number a
+  caller stated, so a stranger cannot plant a call in someone's memory;
 - the kept outreach copy (sales record, activities, emails), unless outreach
   could not tell whose number it is (ambiguous).
+Caller notes are not part of it: they reach the agent only in the trusted
+<caller_notes> block of the call context (Phase 3a).
 
-The notes and the sales record come first; every other item is one line,
+The sales record comes first; every other item is one line,
 "[<date>] <source>: <text>", newest first across sources. Nothing in an item
 can close or forge a tag (< and > become ‹ and ›) or start a line of its own
 (whitespace is collapsed). Each item is at most ITEM_MAX characters, the
 whole block at most TOTAL_MAX; items past the cap are dropped and counted on
 the last line. Past calls contribute summaries, never transcripts.
 
+The timeline is read within TIMELINE_TIME_MS (inbound memory has 1.5 s in
+all): past it, or when a later page fails, the items read so far are kept
+and the block says more older items were not shown.
+
 Never throws: a source that fails is left out, and with nothing to say the
 answer is "". Phone numbers are never logged. */
 
 const pool = require("../db");
-const store = require("../receptionist/store");
 const { contactTimeline, OUTCOME_LABELS } = require("../timeline");
 const { agentScope } = require("../visibility");
 
@@ -26,6 +33,7 @@ const TOTAL_MAX = 40000;
 const ITEM_MAX = 4000;
 const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
+const TIMELINE_TIME_MS = 800;
 const OPEN = "<history>\n";
 const CLOSE = "\n</history>";
 // Room kept for the "N older items not shown" line.
@@ -105,14 +113,6 @@ function item(day, at, source, text) {
 
 const sentence = (text) => (/[.!?…]$/.test(text) ? text : `${text}.`);
 const human = (value) => clean(value).toLowerCase().replace(/[._]+/g, " ");
-
-// ---- Caller notes ----
-
-async function notesLine(workspaceId, phone) {
-  if ((await store.countContacts(workspaceId, phone)) !== 1) return null;
-  const notes = clean((await store.findContact(workspaceId, phone))?.notes);
-  return notes ? cut(`Notes saved by the business: ${notes}`) : null;
-}
 
 // ---- Phone-app timeline ----
 
@@ -249,23 +249,54 @@ function timelineItem(day, entry, details) {
   }
 }
 
+// Resolves to the promise's value, or to LATE once ms have passed.
+const LATE = Symbol("late");
+function within(promise, ms) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(LATE), Math.max(0, ms));
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 /* The timeline's items, newest first, read a page at a time until their
-lines alone fill budget (older ones could not fit) or the pages run out.
-more is true when unread entries remain. */
+lines alone fill budget (older ones could not fit), the pages run out, or
+TIMELINE_TIME_MS has passed. more is true when unread entries may remain. A
+failure on the first page throws; on a later page the items read so far are
+kept. */
 async function timelineItems(workspaceId, phone, day, budget) {
-  const scope = await agentScope(workspaceId);
+  const deadline = Date.now() + TIMELINE_TIME_MS;
   const items = [];
+  const scope = await within(agentScope(workspaceId), TIMELINE_TIME_MS);
+  if (scope === LATE) return { items, more: true };
   let used = 0;
   let cursor = null;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const { entries, next } = await contactTimeline({
+  const readPage = async () => {
+    const page = await contactTimeline({
       scope,
       workspaceId,
       phone,
       cursor,
       limit: PAGE_SIZE,
+      identityOnly: true,
     });
-    const details = await pageDetails(workspaceId, phone, entries);
+    return {
+      ...page,
+      details: await pageDetails(workspaceId, phone, page.entries),
+    };
+  };
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    if (Date.now() >= deadline) return { items, more: true };
+    let result;
+    try {
+      result = await within(readPage(), deadline - Date.now());
+    } catch (error) {
+      if (page === 0) throw error;
+      console.error("Memory: a timeline page failed:", error?.message);
+      return { items, more: true };
+    }
+    if (result === LATE) return { items, more: true };
+    const { entries, next, details } = result;
     for (const entry of entries) {
       const one = timelineItem(day, entry, details);
       if (!one) continue;
@@ -404,11 +435,7 @@ async function assemble({ workspaceId, phone, outreach, timeZone }) {
     outreach,
     day,
   );
-  const notes = local
-    ? await attempt("caller notes", () => notesLine(workspaceId, phone), null)
-    : null;
-
-  const headers = [notes, salesLine].filter(Boolean);
+  const headers = [salesLine].filter(Boolean);
   let budget =
     TOTAL_MAX -
     OPEN.length -
@@ -464,4 +491,4 @@ async function buildMemory({
   }
 }
 
-module.exports = { buildMemory, TOTAL_MAX, ITEM_MAX };
+module.exports = { buildMemory, TOTAL_MAX, ITEM_MAX, TIMELINE_TIME_MS };

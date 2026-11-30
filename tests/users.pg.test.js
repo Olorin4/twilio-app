@@ -1018,6 +1018,68 @@ suite("Users schema and store against PostgreSQL", () => {
           `);
         }
       });
+
+      test("agent memory: shared lines only, and AI calls by the number they were with", async () => {
+        const MEM = "+12025550666";
+        const { agentScope } = require("../src/visibility");
+        const { contactTimeline } = require("../src/timeline");
+        const { buildMemory } = require("../src/memory/buildMemory");
+        await db.query(`
+          ALTER TABLE receptionist_calls
+            ADD COLUMN IF NOT EXISTS details jsonb,
+            ADD COLUMN IF NOT EXISTS agent_profile_id uuid;
+          CREATE TABLE IF NOT EXISTS agent_profiles (
+            id uuid, workspace_id uuid, kind text, persona_name text);
+          INSERT INTO call_logs (id, call_sid, timestamp, from_number, to_number, status, duration, direction, workspace_id) VALUES
+            (60, 'CM60', now() AT TIME ZONE 'UTC' - interval '1 hour', '${MEM}', '${SHARED}', 'completed', 60, 'inbound', '${W}'),
+            (61, 'CM61', now() AT TIME ZONE 'UTC' - interval '2 hours', '${MEM}', '${PERSONAL}', 'completed', 60, 'inbound', '${W}'),
+            (62, 'CM62', now() AT TIME ZONE 'UTC' - interval '3 hours', '${MEM}', '${RELEASED}', 'completed', 60, 'inbound', '${W}'),
+            (63, 'CM69', now() AT TIME ZONE 'UTC' - interval '4 hours', 'anonymous', '${SHARED}', 'completed', 60, 'inbound', '${W}'),
+            (64, 'CM64', now() AT TIME ZONE 'UTC' - interval '5 hours', 'client:u${hex(MEMBER)}_c${hex(C)}', '${MEM}', 'completed', 60, 'inbound', '${W}');
+          INSERT INTO message_logs (id, message_sid, from_number, to_number, body, timestamp, workspace_id) VALUES
+            (60, 'SMM60', '${MEM}', '${SHARED}', 'shared text', now() AT TIME ZONE 'UTC' - interval '6 hours', '${W}'),
+            (61, 'SMM61', '${MEM}', '${PERSONAL}', 'secret personal text', now() AT TIME ZONE 'UTC' - interval '7 hours', '${W}'),
+            (62, 'SMM62', '${MEM}', '${RELEASED}', 'secret released text', now() AT TIME ZONE 'UTC' - interval '8 hours', '${W}');
+          INSERT INTO receptionist_calls (call_sid, workspace_id, from_number, callback_number, started_at, ended_at, outcome, summary) VALUES
+            ('CM60', '${W}', '${MEM}', NULL, now() - interval '1 hour', now(), 'lead', 'Shared agent call'),
+            ('CM61', '${W}', '${MEM}', NULL, now() - interval '2 hours', now(), 'lead', 'secret personal agent call'),
+            ('CM69', '${W}', 'anonymous', '${MEM}', now() - interval '4 hours', now(), 'message', 'secret planted call');
+          INSERT INTO phone_call_sessions (id, call_sid, workspace_id, from_number, destination, notes, outcome, summary, assist, created_at) VALUES
+            ('00000000-0000-4000-8000-000000000260', NULL, '${W}', '${SHARED}', '${MEM}', 'shared session', NULL, NULL, false, now() - interval '9 hours'),
+            ('00000000-0000-4000-8000-000000000261', NULL, '${W}', '${PERSONAL}', '${MEM}', 'secret personal session', NULL, NULL, false, now() - interval '10 hours'),
+            ('00000000-0000-4000-8000-000000000262', NULL, '${W}', '${RELEASED}', '${MEM}', 'secret released session', NULL, NULL, false, now() - interval '11 hours');
+        `);
+        const scope = await agentScope(W);
+        const { entries } = await contactTimeline({
+          scope,
+          workspaceId: W,
+          phone: MEM,
+          limit: 50,
+          identityOnly: true,
+        });
+        // Shared line in; personal and released lines, the softphone call on
+        // an unknown line, and the call matched by a callback number out.
+        expect(entries.map((e) => `${e.kind}:${e.id}`)).toEqual([
+          "agent_call:CM60",
+          "call:60",
+          "text:60",
+          "assist:00000000-0000-4000-8000-000000000260",
+        ]);
+        // Without identityOnly the callback-number call would be there.
+        const loose = await contactTimeline({
+          scope,
+          workspaceId: W,
+          phone: MEM,
+          limit: 50,
+        });
+        expect(loose.entries.map((e) => e.id)).toContain("CM69");
+        const text = await buildMemory({ workspaceId: W, phone: MEM });
+        expect(text).toContain("Shared agent call");
+        expect(text).toContain("Text from them: shared text");
+        expect(text).toContain("Notes: shared session");
+        expect(text).not.toContain("secret");
+        expect(text).not.toContain("older items");
+      });
     });
   });
 });
