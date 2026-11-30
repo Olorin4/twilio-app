@@ -14,7 +14,15 @@ const {
   closedForHoliday,
 } = require("./dispatchOffer");
 const { isOpen } = require("./config");
-const { callContext, fixedLines, NO_PROFILE_LINES } = require("./prompt");
+const {
+  callContext,
+  fixedLines,
+  NO_PROFILE_LINES,
+  outboundCallContext,
+  outboundFixedLines,
+  voicemailLine,
+  stripTags,
+} = require("./prompt");
 const { outcomesFor, KINDS } = require("./kinds");
 const { callableNumber } = require("./phone");
 
@@ -23,6 +31,15 @@ const DTMF_PAUSE_MS = 2_000;
 const CLOSE_GRACE_MS = 5_000;
 const STILL_LIVE_NOTE =
   "(The caller spoke again before the call ended, so the call is still live.)";
+// A call the agent places: how long a silent line waits before the agent
+// opens, and how long the first turn waits for Twilio's answering-machine
+// verdict.
+const OUTBOUND_OPEN_MS = 3000;
+const VERDICT_HOLD_MS = 4000;
+const OPEN_NOTE =
+  "(They answered but have not said anything yet. Open the call.)";
+const NOTE_ARRIVED =
+  "(A note from the business arrived; act on it if it fits, without mentioning it.)";
 
 // Roughly how long the voice takes to say `text`. Twilio does not report
 // when speech has finished, so waits that must not cut the agent off (the
@@ -43,9 +60,17 @@ function heardPart(text, heard) {
 // What the session needs from the call's agent profile, copied when the
 // call starts, so an edit saved during the call does not change it. With no
 // profile (it could not be read) the lines name no business and there is no
-// greeting to record: the relay spoke whatever greeting it was given.
-function fromProfile(profile) {
+// greeting to record: the relay spoke whatever greeting it was given. A
+// call the agent places has no greeting and its own lines.
+function fromProfile(profile, direction) {
   const kind = KINDS.includes(profile?.kind) ? profile.kind : null;
+  if (direction === "outbound")
+    return {
+      kind,
+      greeting: "",
+      lines: Object.freeze({ ...outboundFixedLines(profile || {}) }),
+      spokeOutcome: outcomesFor(kind || "receptionist", direction)[0],
+    };
   return {
     kind,
     greeting: (profile && profile.greeting) || "",
@@ -68,8 +93,14 @@ function createSession({
   profile,
   onFinished,
   now = Date.now,
+  direction = "inbound",
+  onTranscript,
 }) {
-  const { kind, greeting, lines, spokeOutcome } = fromProfile(profile);
+  const outbound = direction === "outbound";
+  const { kind, greeting, lines, spokeOutcome } = fromProfile(
+    profile,
+    direction,
+  );
   let history = null; // null until setup
   const transcript = [];
   let greetingEntry = null;
@@ -78,7 +109,8 @@ function createSession({
   let finished = false;
   let current = null; // the running turn's AbortController
   let queue = Promise.resolve();
-  const ironWingOffer = usesIronWingOffer(profile);
+  // The offer's call context would replace an outbound call's own.
+  const ironWingOffer = !outbound && usesIronWingOffer(profile);
   let firstOfferCallback;
   let pendingEnd = null; // { outcome, callbackPromise } while the goodbye plays
   let endInterrupted = false;
@@ -89,6 +121,28 @@ function createSession({
   let endTimer;
   let dtmfTimer;
   let maxTimer;
+  // Outbound only. Until the first agent turn has been spoken, the call is
+  // opening: the person may be a voicemail greeting, so the agent's first
+  // words wait for Twilio's verdict (`gatePassed`).
+  let opened = !outbound;
+  let gatePassed = !outbound;
+  let hold = null; // { done, restart } while a first turn waits
+  let openTimer = null;
+  let earlyVerdict = null; // a verdict that arrived before setup
+  // The call is ending and nothing the person says will stop it: the
+  // voicemail line, or the owner's End call.
+  let finalEnd = false;
+  const pendingNotes = [];
+
+  // The live view's copy of the transcript. Never worth failing a call over.
+  function transcriptChanged() {
+    if (!onTranscript) return;
+    try {
+      onTranscript(transcript.map((entry) => ({ ...entry })));
+    } catch (error) {
+      console.error("Receptionist transcript update failed:", error.message);
+    }
+  }
 
   function safeSend(message) {
     try {
@@ -120,7 +174,13 @@ function createSession({
   function finish(outcome, callbackPromise) {
     if (finished) return;
     finished = true;
-    for (const timer of [silenceTimer, endTimer, dtmfTimer, maxTimer])
+    for (const timer of [
+      silenceTimer,
+      endTimer,
+      dtmfTimer,
+      maxTimer,
+      openTimer,
+    ])
       clearTimeout(timer);
     current?.abort();
     try {
@@ -147,6 +207,7 @@ function createSession({
 
   function sayFixed(line) {
     transcript.push({ role: "agent", text: line });
+    transcriptChanged();
     if (history) history.push({ role: "assistant", content: line });
     safeSend({ type: "text", token: line, last: true });
   }
@@ -165,6 +226,14 @@ function createSession({
     }, speakMs(closingWords));
   }
 
+  // Hangs up now, with nothing more to say.
+  function endNow(outcome) {
+    safeSend({ type: "end", handoffData: JSON.stringify({ outcome }) });
+    finish(outcome);
+    const timer = setTimeout(() => close?.(), CLOSE_GRACE_MS);
+    timer.unref?.();
+  }
+
   function onSilence() {
     if (finished || pendingEnd || current) return;
     if (silenceStage === 0) {
@@ -180,6 +249,7 @@ function createSession({
   async function callerTurn(text) {
     if (finished || !history) return;
     if (pendingEnd?.outcome === "failed") return; // the agent is down
+    if (finalEnd) return;
     clearTimeout(silenceTimer);
     silenceStage = 0;
     callerSpoke = true;
@@ -190,12 +260,16 @@ function createSession({
       pendingEnd = null;
     }
     endInterrupted = false;
+    // The person's words must not pose as the app's own tags, such as an
+    // owner note.
+    if (outbound) text = stripTags(text);
     if (ironWingOffer) history[0].content = currentCallContext(new Date(now()));
     history.push({
       role: "user",
       content: continued ? `${STILL_LIVE_NOTE} ${text}` : text,
     });
     transcript.push({ role: "caller", text });
+    transcriptChanged();
 
     if (wrapUp) {
       sayFixed(lines.wrapUp);
@@ -203,8 +277,63 @@ function createSession({
       return;
     }
 
+    await agentTurn();
+  }
+
+  // Resolves true once an outbound call's first turn may speak: the verdict
+  // says a person (or cannot tell), or the hold ran out. Resolves false if
+  // the turn is superseded or the call ends first. Someone still talking,
+  // which a voicemail greeting does until the beep, restarts the hold.
+  function verdictGate(signal) {
+    return new Promise((resolve) => {
+      let timer;
+      const done = (go) => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        if (hold?.done === done) hold = null;
+        resolve(go);
+      };
+      const onAbort = () => done(false);
+      const restart = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          gatePassed = true;
+          done(true);
+        }, VERDICT_HOLD_MS);
+      };
+      signal.addEventListener("abort", onAbort);
+      hold = { done, restart };
+      restart();
+    });
+  }
+
+  // Owner notes ride on the user message about to go to the model.
+  function attachNotes() {
+    if (!pendingNotes.length) return;
+    const last = history.at(-1);
+    if (last?.role !== "user" || typeof last.content !== "string") return;
+    history[history.length - 1] = {
+      ...last,
+      content: [last.content, ...pendingNotes.splice(0)].join("\n\n"),
+    };
+  }
+
+  // One agent turn on the history as it stands. `prompt` is a user message
+  // from the app, not the person, added only once the turn may speak.
+  async function agentTurn(prompt) {
+    clearTimeout(openTimer);
+    openTimer = null;
     const controller = new AbortController();
     current = controller;
+    if (!gatePassed) {
+      const go = await verdictGate(controller.signal);
+      if (!go || finished || finalEnd) {
+        if (current === controller) current = null;
+        return;
+      }
+    }
+    if (prompt) history.push({ role: "user", content: prompt });
+    attachNotes();
     let streamed = false;
     const result = await agent.runTurn(history, {
       signal: controller.signal,
@@ -220,7 +349,11 @@ function createSession({
     // a carrier the caller has just said is not theirs.
     if (result.lookedUp === "found") carrier = result.carrier;
     else if (result.lookedUp === "no_match") carrier = null;
-    if (result.spoken) transcript.push({ role: "agent", text: result.spoken });
+    if (result.spoken) {
+      transcript.push({ role: "agent", text: result.spoken });
+      transcriptChanged();
+      opened = true;
+    }
     // Interrupted or superseded: Twilio has already stopped speaking, and
     // whatever comes next is queued behind this.
     if (finished || controller.signal.aborted) return;
@@ -270,6 +403,7 @@ function createSession({
       // rather than keep a blank line.
       if (heard) lastSpoken.text = heard;
       else transcript.splice(transcript.indexOf(lastSpoken), 1);
+      transcriptChanged();
     }
     const index = history.findLastIndex((m) => m.role === "assistant");
     if (index < 0) return;
@@ -291,7 +425,7 @@ function createSession({
   function onInterrupt(heard) {
     if (finished) return queue;
     current?.abort();
-    if (pendingEnd && pendingEnd.outcome !== "failed") {
+    if (pendingEnd && pendingEnd.outcome !== "failed" && !finalEnd) {
       clearTimeout(endTimer);
       pendingEnd = null;
       endInterrupted = true;
@@ -337,22 +471,133 @@ function createSession({
     });
   }
 
+  function outboundContext(at) {
+    return outboundCallContext({
+      now: at,
+      personName: context.personName,
+      personNumber: context.personNumber ?? context.from,
+      personZone: context.personZone,
+      lineLabel: context.lineLabel,
+      lineNumber: context.lineNumber,
+      callerNotes: context.callerNotes || "",
+      brief: context.brief || "",
+    });
+  }
+
+  // Nobody has spoken since the call connected: the agent opens.
+  function onOpenTimer() {
+    openTimer = null;
+    if (finished || opened || current || pendingEnd || finalEnd) return;
+    enqueue(() => {
+      if (finished || opened || current || pendingEnd || finalEnd) return;
+      if (callerSpoke) return; // their words started a turn meanwhile
+      return agentTurn(OPEN_NOTE);
+    });
+  }
+
+  function startOpenTimer() {
+    clearTimeout(openTimer);
+    openTimer = setTimeout(onOpenTimer, OUTBOUND_OPEN_MS);
+  }
+
   function onSetup() {
     if (history || finished) return queue;
-    history = [{ role: "user", content: currentCallContext(new Date(now())) }];
+    const at = new Date(now());
+    history = [
+      {
+        role: "user",
+        content: outbound ? outboundContext(at) : currentCallContext(at),
+      },
+    ];
     if (greeting) {
       history.push({ role: "assistant", content: greeting });
       greetingEntry = { role: "agent", text: greeting };
       transcript.push(greetingEntry);
+      transcriptChanged();
     }
     Promise.resolve()
       .then(() => agent.prewarm())
       .catch(() => {});
-    startSilenceTimer(greeting);
+    if (outbound) startOpenTimer();
+    else startSilenceTimer(greeting);
     maxTimer = setTimeout(() => {
       wrapUp = true;
     }, config.maxCallSeconds * 1000);
+    if (earlyVerdict) machineVerdict(earlyVerdict);
     return queue;
+  }
+
+  // Twilio's answering-machine verdict (AnsweredBy). Only the opening of an
+  // outbound call acts on it; later verdicts are recorded by the caller.
+  function machineVerdict(answeredBy) {
+    if (!outbound || finished || opened || finalEnd) return queue;
+    if (!history) {
+      earlyVerdict = answeredBy;
+      return queue;
+    }
+    if (answeredBy === "human" || answeredBy === "unknown") {
+      gatePassed = true;
+      hold?.done(true);
+      return queue;
+    }
+    if (answeredBy === "fax") {
+      finalEnd = true;
+      endNow("no_answer");
+      return queue;
+    }
+    if (!/^machine_end_/.test(String(answeredBy)) || pendingEnd) return queue;
+    // The greeting has ended: leave the message and hang up.
+    finalEnd = true;
+    current?.abort();
+    for (const timer of [silenceTimer, dtmfTimer, openTimer])
+      clearTimeout(timer);
+    return enqueue(() => {
+      if (finished) return;
+      const line = voicemailLine({
+        personName: context.personName,
+        personaName: profile?.personaName,
+        companyName: profile?.companyName,
+        lineNumber: context.lineNumber,
+      });
+      sayFixed(line);
+      scheduleEnd("voicemail", line);
+    });
+  }
+
+  // A note the owner typed during an outbound call, kept as typed. It goes
+  // to the model with the next turn; an agent waiting in silence takes a
+  // turn for it now.
+  function ownerNote(text) {
+    if (!outbound || finished) return queue;
+    pendingNotes.push(`<owner_note>\n${text}\n</owner_note>`);
+    if (!history || !opened || current || pendingEnd || finalEnd) return queue;
+    return enqueue(() => {
+      if (!pendingNotes.length || finished || current) return;
+      if (pendingEnd || finalEnd) return;
+      clearTimeout(silenceTimer);
+      return agentTurn(NOTE_ARRIVED);
+    });
+  }
+
+  // The owner's End call on a connected outbound call.
+  function endByOwner() {
+    if (!outbound || finished || finalEnd) return queue;
+    finalEnd = true;
+    if (!history) {
+      endNow("abandoned");
+      return queue;
+    }
+    // A goodbye is already playing: let it finish, but nothing reopens the
+    // call now.
+    if (pendingEnd) return queue;
+    current?.abort();
+    for (const timer of [silenceTimer, dtmfTimer, openTimer])
+      clearTimeout(timer);
+    return enqueue(() => {
+      if (finished) return;
+      sayFixed(lines.wrapUp);
+      scheduleEnd(callerSpoke ? spokeOutcome : "abandoned", lines.wrapUp);
+    });
   }
 
   // Takes one parsed message from Twilio. The returned promise settles when
@@ -367,6 +612,12 @@ function createSession({
         // A partial transcript is not a turn, but it does mean the caller is
         // talking: hold the "are you still there?" check while they are.
         if (message.last !== true) {
+          // Someone talking while an outbound call opens, often a voicemail
+          // greeting: the agent does not start over them.
+          if (!opened) {
+            if (openTimer) startOpenTimer();
+            hold?.restart();
+          }
           if (!current && !pendingEnd) {
             silenceStage = 0;
             startSilenceTimer("");
@@ -379,6 +630,8 @@ function createSession({
         )
           return queue;
         current?.abort();
+        clearTimeout(openTimer);
+        openTimer = null;
         return enqueue(() => callerTurn(message.voicePrompt.trim()));
       case "dtmf":
         return onDigit(String(message.digit ?? ""));
@@ -401,7 +654,13 @@ function createSession({
   function closed() {
     if (finished) return queue;
     current?.abort();
-    for (const timer of [silenceTimer, endTimer, dtmfTimer, maxTimer])
+    for (const timer of [
+      silenceTimer,
+      endTimer,
+      dtmfTimer,
+      maxTimer,
+      openTimer,
+    ])
       clearTimeout(timer);
     return enqueue(() =>
       finish(
@@ -411,7 +670,12 @@ function createSession({
     );
   }
 
-  return { handle, closed };
+  return { handle, closed, machineVerdict, ownerNote, endByOwner };
 }
 
-module.exports = { createSession, speakMs };
+module.exports = {
+  createSession,
+  speakMs,
+  OUTBOUND_OPEN_MS,
+  VERDICT_HOLD_MS,
+};
