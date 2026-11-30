@@ -40,6 +40,13 @@ const OPEN_NOTE =
   "(They answered but have not said anything yet. Open the call.)";
 const NOTE_ARRIVED =
   "(A note from the business arrived; act on it if it fits, without mentioning it.)";
+// Memory loaded while the greeting plays: how long the load may take from
+// setup, and how long the first turn may wait for it once it would start.
+const MEMORY_LOAD_MS = 1500;
+const MEMORY_HOLD_MS = 2000;
+const MEMORY_SKIPPED =
+  "Receptionist memory not used: load failed or timed out.";
+const MEMORY_CACHE = { type: "ephemeral", ttl: "1h" };
 
 // How long to let the voicemail line play before hanging up. A recording
 // that is cut off loses the callback number, so this is not capped like
@@ -100,6 +107,10 @@ function createSession({
   now = Date.now,
   direction = "inbound",
   onTranscript,
+  // The person's <history> block: a string, or { load } returning a promise
+  // of one. Empty means none.
+  memory = null,
+  onMemory,
 }) {
   const outbound = direction === "outbound";
   const { kind, greeting, lines, spokeOutcome } = fromProfile(
@@ -141,6 +152,15 @@ function createSession({
   // Agent tokens have gone out without a closing `last` token, and Twilio
   // has not cut them off: the next fixed line must not be glued onto them.
   let streamOpen = false;
+  // The memory the call uses, frozen once settled. While a load is running,
+  // `memorySettled` is false and turns wait on `memoryReady`.
+  let memoryText = "";
+  let memorySettled = true;
+  let memoryReady = null;
+  let settleMemory = null;
+  let memoryHoldStarted = false;
+  let memoryLoadTimer;
+  let memoryHoldTimer;
 
   // The live view's copy of the transcript. Never worth failing a call over.
   function transcriptChanged() {
@@ -188,6 +208,8 @@ function createSession({
       dtmfTimer,
       maxTimer,
       openTimer,
+      memoryLoadTimer,
+      memoryHoldTimer,
     ])
       clearTimeout(timer);
     current?.abort();
@@ -297,7 +319,8 @@ function createSession({
     // The caller's words (and keyed digits) must not pose as the app's own
     // tags, such as caller notes or an owner note, in either direction.
     text = stripTags(text);
-    if (ironWingOffer) history[0].content = currentCallContext(new Date(now()));
+    if (ironWingOffer)
+      history[0].content = withMemory(currentCallContext(new Date(now())));
     history.push({
       role: "user",
       content: continued ? `${STILL_LIVE_NOTE} ${text}` : text,
@@ -341,6 +364,83 @@ function createSession({
     });
   }
 
+  // The first user message's content for this call context: the plain
+  // string with no memory, or the memory as a cached block before it. The
+  // memory never changes during the call, so later turns read it from cache.
+  function withMemory(callContextText) {
+    if (!memoryText) return callContextText;
+    return [
+      { type: "text", text: memoryText, cache_control: { ...MEMORY_CACHE } },
+      { type: "text", text: callContextText },
+    ];
+  }
+
+  // Puts the memory in front of the call context, once, if there is any.
+  function useMemory(text) {
+    if (typeof text !== "string" || !text.trim() || memoryText) return;
+    if (typeof history?.[0]?.content !== "string") return;
+    memoryText = text;
+    history[0].content = withMemory(history[0].content);
+    try {
+      onMemory?.(text);
+    } catch {
+      // A fixed line: the handler's error could name the number.
+      console.error("Receptionist memory handler failed.");
+    }
+  }
+
+  // Starts loading the memory while the greeting plays. Whatever it yields
+  // within MEMORY_LOAD_MS is used; a failure or a timeout means none.
+  function loadMemory(load) {
+    memorySettled = false;
+    let ready;
+    memoryReady = new Promise((resolve) => {
+      ready = resolve;
+    });
+    settleMemory = (text, failed) => {
+      if (memorySettled) return;
+      memorySettled = true;
+      clearTimeout(memoryLoadTimer);
+      clearTimeout(memoryHoldTimer);
+      if (failed) console.error(MEMORY_SKIPPED);
+      if (!finished) useMemory(text);
+      ready();
+    };
+    memoryLoadTimer = setTimeout(() => settleMemory("", true), MEMORY_LOAD_MS);
+    let loading;
+    try {
+      loading = Promise.resolve(load());
+    } catch (error) {
+      loading = Promise.reject(error);
+    }
+    loading.then(
+      (text) => settleMemory(text, false),
+      () => settleMemory("", true),
+    );
+  }
+
+  // While the memory is loading, a promise that settles when the turn may
+  // go on: the memory has settled, the first turn has waited MEMORY_HOLD_MS,
+  // or the turn was superseded. Null when there is nothing to wait for.
+  function memoryGate(signal) {
+    if (memorySettled) return null;
+    if (!memoryHoldStarted) {
+      memoryHoldStarted = true;
+      memoryHoldTimer = setTimeout(
+        () => settleMemory("", true),
+        MEMORY_HOLD_MS,
+      );
+    }
+    return new Promise((resolve) => {
+      const done = () => {
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      signal.addEventListener("abort", done);
+      memoryReady.then(done);
+    });
+  }
+
   // Owner notes ride on the user message about to go to the model.
   function attachNotes() {
     if (!pendingNotes.length) return;
@@ -359,9 +459,18 @@ function createSession({
     openTimer = null;
     const controller = new AbortController();
     current = controller;
+    // Both holds run from now; the turn goes when the later one ends.
+    const memoryWait = memoryGate(controller.signal);
     if (!gatePassed) {
       const go = await verdictGate(controller.signal);
       if (!go || finished || finalEnd) {
+        if (current === controller) current = null;
+        return;
+      }
+    }
+    if (memoryWait) {
+      await memoryWait;
+      if (controller.signal.aborted || finished || finalEnd) {
         if (current === controller) current = null;
         return;
       }
@@ -548,6 +657,8 @@ function createSession({
         content: outbound ? outboundContext(at) : currentCallContext(at),
       },
     ];
+    if (typeof memory?.load === "function") loadMemory(memory.load);
+    else useMemory(memory);
     if (greeting) {
       history.push({ role: "assistant", content: greeting });
       greetingEntry = { role: "agent", text: greeting };
@@ -703,6 +814,8 @@ function createSession({
       dtmfTimer,
       maxTimer,
       openTimer,
+      memoryLoadTimer,
+      memoryHoldTimer,
     ])
       clearTimeout(timer);
     return enqueue(() =>
@@ -721,4 +834,6 @@ module.exports = {
   speakMs,
   OUTBOUND_OPEN_MS,
   VERDICT_HOLD_MS,
+  MEMORY_LOAD_MS,
+  MEMORY_HOLD_MS,
 };
