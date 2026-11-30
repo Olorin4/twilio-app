@@ -17,7 +17,18 @@ const SCHEMA_SQL = `SELECT
     WHERE table_schema = current_schema() AND table_name = 'app_users') AS users_table,
   EXISTS (SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'connection_numbers'
-      AND column_name = 'personal') AS personal_column`;
+      AND column_name = 'personal') AS personal_column,
+  EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'receptionist_calls'
+      AND column_name = 'direction') AS direction_column,
+  EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'agent_profiles'
+      AND column_name = 'outbound_instructions') AS outbound_instructions_column,
+  EXISTS (SELECT 1 FROM information_schema.tables
+    WHERE table_schema = current_schema() AND table_name = 'outreach_context') AS outreach_context_table,
+  EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'receptionist_calls'
+      AND column_name = 'memory_snapshot') AS memory_snapshot_column`;
 
 function environmentProblems(env) {
   const problems = [];
@@ -71,6 +82,22 @@ async function databaseProblems(db) {
   if (!schema.personal_column)
     problems.push(
       "Migration 014 has not run: connection_numbers.personal is missing (npm run migrate:users).",
+    );
+  if (!schema.direction_column)
+    problems.push(
+      "Migration 015 (outbound AI calls) has not run: receptionist_calls.direction is missing (npm run migrate:outbound-ai-calls).",
+    );
+  if (!schema.outbound_instructions_column)
+    problems.push(
+      "Migration 015 (outbound AI calls) has not run: agent_profiles.outbound_instructions is missing (npm run migrate:outbound-ai-calls).",
+    );
+  if (!schema.outreach_context_table)
+    problems.push(
+      "Migration 016 (memory) has not run: the outreach_context table is missing (npm run migrate:memory).",
+    );
+  if (!schema.memory_snapshot_column)
+    problems.push(
+      "Migration 016 (memory) has not run: receptionist_calls.memory_snapshot is missing (npm run migrate:memory).",
     );
   // Once the main number is a connection line there is no legacy caller ID,
   // so Iron Wing must have a line chosen for calling (see legacyLine.js).

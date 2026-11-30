@@ -435,6 +435,54 @@ before the new code goes live.
 Set `OUTBOUND_AI_ENABLED=false` and restart. No new AI calls start, and
 inbound calls are unaffected. The migration stays in place; it is additive.
 
+### Memory
+
+The agents remember. When a known person calls, or the owner starts an AI call
+to one, the agent gets a short history of that person: earlier calls, saved
+notes and where their Outreach deal stands. Jack uses it to pick up where the
+last conversation stopped instead of starting over. Outreach is read only
+through its internal context endpoint. Design:
+`docs/superpowers/specs/2026-11-30-phase-3b-memory-design.md`.
+
+Switches (`.env.example` lists them with comments):
+
+| Variable                          | Default | Meaning                                                                         |
+| --------------------------------- | ------- | ------------------------------------------------------------------------------- |
+| `MEMORY_ENABLED`                  | off     | Memory is used only when this is exactly `true`.                                |
+| `OUTREACH_CONTEXT_URL`            | none    | Outreach's internal origin, e.g. `http://outreach:3012`.                        |
+| `OUTREACH_CONTEXT_TOKEN`          | none    | Bearer token; the same value as `SALES_CONTEXT_TOKEN` on Outreach.              |
+| `OUTREACH_CONTEXT_SIGNING_SECRET` | none    | Request signing secret; the same as `SALES_CONTEXT_SIGNING_SECRET` on Outreach. |
+
+Inbound rules:
+
+- Memory is given only for STIR/SHAKEN A-attested callers, so a spoofed number
+  cannot feed text into the prompt.
+- Returning prospects (saved contacts with an open Outreach deal) reach Jack.
+- Shared numbers get no notes and no Outreach part.
+
+Each night at 03:00 Eastern the app refreshes the stored outreach stage of
+the people Jack may meet, so a call within a day starts from current data.
+
+#### Go-live
+
+The order matters:
+
+1. Deploy Outreach with `SALES_CONTEXT_TOKEN` and `SALES_CONTEXT_SIGNING_SECRET` set.
+2. Run `npm run migrate:memory` against production (additive, safe to rerun;
+   only when the owner says so). The deploy check refuses to deploy without it
+   and without `npm run migrate:outbound-ai-calls`.
+3. Deploy twilio-app with `MEMORY_ENABLED=false` and the `OUTREACH_CONTEXT_*`
+   values set.
+4. Run `npm run outreach-context:backfill`.
+5. Set `MEMORY_ENABLED=true` and restart.
+6. Place a test call to 5160 from a number that has history and check that
+   Jack knows it.
+
+#### Rollback
+
+Set `MEMORY_ENABLED=false` and restart. No history is given to the agents and
+Main routes as in Phase 3a. The migration stays in place; it is additive.
+
 ### Contact timeline and screen pop
 
 `GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most

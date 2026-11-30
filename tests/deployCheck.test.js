@@ -8,6 +8,10 @@ function fakeDb({
   jack = true,
   users = true,
   personal = true,
+  direction = true,
+  outboundInstructions = true,
+  outreachContext = true,
+  memorySnapshot = true,
   repairable = 0,
   fail = false,
   moved = false,
@@ -27,6 +31,10 @@ function fakeDb({
               agent_profiles_table: agentProfiles,
               users_table: users,
               personal_column: personal,
+              direction_column: direction,
+              outbound_instructions_column: outboundInstructions,
+              outreach_context_table: outreachContext,
+              memory_snapshot_column: memorySnapshot,
             },
           ],
         };
@@ -71,6 +79,22 @@ test.each([
   [
     { personal: false },
     "Migration 014 has not run: connection_numbers.personal is missing (npm run migrate:users).",
+  ],
+  [
+    { direction: false },
+    "Migration 015 (outbound AI calls) has not run: receptionist_calls.direction is missing (npm run migrate:outbound-ai-calls).",
+  ],
+  [
+    { outboundInstructions: false },
+    "Migration 015 (outbound AI calls) has not run: agent_profiles.outbound_instructions is missing (npm run migrate:outbound-ai-calls).",
+  ],
+  [
+    { outreachContext: false },
+    "Migration 016 (memory) has not run: the outreach_context table is missing (npm run migrate:memory).",
+  ],
+  [
+    { memorySnapshot: false },
+    "Migration 016 (memory) has not run: receptionist_calls.memory_snapshot is missing (npm run migrate:memory).",
   ],
   [
     { repairable: 3 },
