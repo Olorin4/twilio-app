@@ -6,20 +6,29 @@ const KINDS = [
   ["dispatcher", "Dispatcher (takes messages, flags urgent calls)"],
   ["support", "Support (handles support requests)"],
 ];
-const CAPS = { greeting: 500, instructions: 20000, knowledge: 60000 };
+const CAPS = {
+  greeting: 500,
+  sharedInstructions: 20000,
+  instructions: 20000,
+  outboundInstructions: 20000,
+  knowledge: 60000,
+};
 const emptyForm = {
   kind: "support",
   name: "",
   personaName: "",
   companyName: "",
   greeting: "",
+  sharedInstructions: "",
   instructions: "",
+  outboundInstructions: "",
   knowledge: "",
   voice: "",
   alertEmail: "",
   dailyLimit: "",
   enabled: true,
   aiDisclosure: "when_asked",
+  outboundAiDisclosure: "in_greeting",
 };
 
 async function request(url, options) {
@@ -41,6 +50,7 @@ const toForm = (profile) => ({
   ),
   enabled: profile.enabled !== false,
   aiDisclosure: profile.aiDisclosure || "when_asked",
+  outboundAiDisclosure: profile.outboundAiDisclosure || "in_greeting",
 });
 
 function Counter({ value, cap }) {
@@ -244,122 +254,176 @@ export default function AgentProfiles({ workspaceId, profiles, onChanged }) {
       {editing !== null && (
         <form onSubmit={save} className="settings-block">
           <h3>{editing === "new" ? "New agent" : `Edit ${current?.name}`}</h3>
-          <label>
-            Kind
-            <select
-              value={form.kind}
-              onChange={changeKind}
-              disabled={editing !== "new"}
-            >
-              {KINDS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
+          <fieldset className="agent-group">
+            <legend>Shared</legend>
+            <label>
+              Kind
+              <select
+                value={form.kind}
+                onChange={changeKind}
+                disabled={editing !== "new"}
+              >
+                {KINDS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Name
+              <input
+                value={form.name}
+                onChange={set("name")}
+                maxLength={120}
+                required
+              />
+            </label>
+            <label>
+              Persona name
+              <input
+                value={form.personaName}
+                onChange={set("personaName")}
+                onBlur={editing === "new" ? fillStartingPoint : undefined}
+                maxLength={120}
+                required
+              />
+            </label>
+            <label>
+              Company
+              <input
+                value={form.companyName}
+                onChange={set("companyName")}
+                onBlur={editing === "new" ? fillStartingPoint : undefined}
+                maxLength={120}
+                required
+              />
+            </label>
+            <label>
+              Shared instructions
+              <textarea
+                value={form.sharedInstructions}
+                onChange={set("sharedInstructions")}
+                rows={6}
+              />
+              <small>
+                Who the agent is, how it sounds and the business. Used on every
+                call.
+              </small>
+              <Counter
+                value={form.sharedInstructions}
+                cap={CAPS.sharedInstructions}
+              />
+            </label>
+            <label>
+              Knowledge
+              <textarea
+                value={form.knowledge}
+                onChange={set("knowledge")}
+                rows={8}
+              />
+              <Counter value={form.knowledge} cap={CAPS.knowledge} />
+            </label>
+            <label>
+              Voice
+              <input
+                value={form.voice}
+                onChange={set("voice")}
+                maxLength={64}
+              />
+            </label>
+            <label>
+              Alert email
+              <input
+                type="email"
+                value={form.alertEmail}
+                onChange={set("alertEmail")}
+              />
+            </label>
+            <label>
+              Daily call limit
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={form.dailyLimit}
+                onChange={set("dailyLimit")}
+                placeholder="Default for this kind"
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={form.enabled}
+                onChange={set("enabled")}
+              />
+              Enabled
+            </label>
+          </fieldset>
+          <fieldset className="agent-group">
+            <legend>Answering calls</legend>
+            <label>
+              Greeting
+              <textarea
+                value={form.greeting}
+                onChange={set("greeting")}
+                rows={2}
+                required
+              />
+              <Counter value={form.greeting} cap={CAPS.greeting} />
+            </label>
+            <label>
+              AI disclosure when answering
+              <select value={form.aiDisclosure} onChange={set("aiDisclosure")}>
+                <option value="when_asked">When asked</option>
+                <option value="in_greeting">
+                  In the greeting, and when asked
                 </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Name
-            <input
-              value={form.name}
-              onChange={set("name")}
-              maxLength={120}
-              required
-            />
-          </label>
-          <label>
-            Persona name
-            <input
-              value={form.personaName}
-              onChange={set("personaName")}
-              onBlur={editing === "new" ? fillStartingPoint : undefined}
-              maxLength={120}
-              required
-            />
-          </label>
-          <label>
-            Company
-            <input
-              value={form.companyName}
-              onChange={set("companyName")}
-              onBlur={editing === "new" ? fillStartingPoint : undefined}
-              maxLength={120}
-              required
-            />
-          </label>
-          <label>
-            Greeting
-            <textarea
-              value={form.greeting}
-              onChange={set("greeting")}
-              rows={2}
-              required
-            />
-            <Counter value={form.greeting} cap={CAPS.greeting} />
-          </label>
-          <label>
-            Instructions
-            <textarea
-              value={form.instructions}
-              onChange={set("instructions")}
-              rows={8}
-            />
-            <Counter value={form.instructions} cap={CAPS.instructions} />
-          </label>
-          <label>
-            Knowledge
-            <textarea
-              value={form.knowledge}
-              onChange={set("knowledge")}
-              rows={8}
-            />
-            <Counter value={form.knowledge} cap={CAPS.knowledge} />
-          </label>
-          <label>
-            Says it is an AI
-            <select value={form.aiDisclosure} onChange={set("aiDisclosure")}>
-              <option value="when_asked">When asked</option>
-              <option value="in_greeting">
-                In the greeting, and when asked
-              </option>
-            </select>
-            <small>
-              The agent never claims to be a person. With &quot;In the
-              greeting&quot;, the greeting must say the caller is talking to an
-              AI assistant.
-            </small>
-          </label>
-          <label>
-            Voice
-            <input value={form.voice} onChange={set("voice")} maxLength={64} />
-          </label>
-          <label>
-            Alert email
-            <input
-              type="email"
-              value={form.alertEmail}
-              onChange={set("alertEmail")}
-            />
-          </label>
-          <label>
-            Daily call limit
-            <input
-              type="number"
-              min={1}
-              max={1000}
-              value={form.dailyLimit}
-              onChange={set("dailyLimit")}
-              placeholder="Default for this kind"
-            />
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={set("enabled")}
-            />
-            Enabled
-          </label>
+              </select>
+              <small>
+                The agent never claims to be a person. With &quot;In the
+                greeting&quot;, the greeting must say the caller is talking to
+                an AI assistant.
+              </small>
+            </label>
+            <label>
+              Instructions when answering
+              <textarea
+                value={form.instructions}
+                onChange={set("instructions")}
+                rows={8}
+              />
+              <Counter value={form.instructions} cap={CAPS.instructions} />
+            </label>
+          </fieldset>
+          <fieldset className="agent-group">
+            <legend>Placing calls</legend>
+            <label>
+              AI disclosure when placing calls
+              <select
+                value={form.outboundAiDisclosure}
+                onChange={set("outboundAiDisclosure")}
+              >
+                <option value="in_greeting">
+                  In the opening sentence, and when asked
+                </option>
+                <option value="when_asked">Only when asked</option>
+              </select>
+            </label>
+            <label>
+              Instructions when placing calls
+              <textarea
+                value={form.outboundInstructions}
+                onChange={set("outboundInstructions")}
+                rows={8}
+              />
+              <small>Leave empty to keep this agent from placing calls.</small>
+              <Counter
+                value={form.outboundInstructions}
+                cap={CAPS.outboundInstructions}
+              />
+            </label>
+          </fieldset>
           <button className="button button-green" disabled={working}>
             {working ? "Saving…" : "Save agent"}
           </button>

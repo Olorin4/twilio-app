@@ -2241,3 +2241,5 @@ html {
 .timeline-summary { overflow-wrap: anywhere; }
 .timeline-more { margin-top: 12px; }
 .history-action { white-space: nowrap; }
+.settings-block fieldset.agent-group { display: grid; gap: 12px; margin: 0; padding: 14px 16px 16px; border: 1px solid #dfe6dd; border-radius: 8px; min-width: 0; }
+.settings-block fieldset.agent-group legend { padding: 0 6px; color: #2f4b37; font-size: 13px; font-weight: 700; }
