@@ -28,6 +28,7 @@
     "migrate:assistant-settings": "node scripts/migrate-assistant-settings.js",
     "migrate:workspace-archive": "node scripts/migrate-workspace-archive.js",
     "migrate:agent-profiles": "node scripts/migrate-agent-profiles.js",
+    "migrate:outbound-ai-calls": "node scripts/migrate-outbound-ai-calls.js",
     "migrate:users": "node scripts/migrate-users.js",
     "migrate:session-lines": "node scripts/migrate-session-lines.js",
     "users": "node scripts/user-admin.js"
