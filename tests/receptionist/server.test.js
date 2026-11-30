@@ -111,6 +111,21 @@ test("an unknown upgrade path is refused", async () => {
   expect(deps.createSession).not.toHaveBeenCalled();
 });
 
+test("a passThrough path is left for another handler", async () => {
+  await listen({ passThrough: (path) => path === "/listen/ws" });
+  server.on("upgrade", (req, socket) => {
+    if (req.url.startsWith("/listen/ws"))
+      socket.end("HTTP/1.1 418 I'm a teapot\r\nConnection: close\r\n\r\n");
+  });
+  const ws = connect("/listen/ws?x=1");
+  const status = await new Promise((resolve) => {
+    ws.once("unexpected-response", (req, res) => resolve(res.statusCode));
+    ws.once("error", () => resolve("destroyed"));
+  });
+  expect(status).toBe(418);
+  expect(deps.validateSignature).not.toHaveBeenCalled();
+});
+
 test("a bad signature is refused with 403", async () => {
   await listen({ validateSignature: jest.fn().mockResolvedValue(false) });
   const ws = connect();

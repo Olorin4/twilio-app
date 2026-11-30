@@ -70,6 +70,7 @@ function attach(httpServer, deps = {}) {
       require("./store").saveMemorySnapshot(...args),
     setupTimeoutMs = 5000,
     profileTimeoutMs = 3000,
+    passThrough,
   } = deps;
   const checkSignature = deps.validateSignature || validateSignature;
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
@@ -344,8 +345,13 @@ function attach(httpServer, deps = {}) {
 
   httpServer.on("upgrade", async (req, socket, head) => {
     socket.on("error", () => {});
-    const match = WS_PATH.exec((req.url || "").split("?")[0]);
-    if (!match) return socket.destroy();
+    const path = (req.url || "").split("?")[0];
+    const match = WS_PATH.exec(path);
+    if (!match) {
+      // Another endpoint on this server (listening in) handles it.
+      if (passThrough?.(path)) return;
+      return socket.destroy();
+    }
     let valid = false;
     try {
       valid = await checkSignature(req, match[1]);

@@ -16,6 +16,7 @@ const { requireOwner } = require("../security");
 const { lineScope, canSee } = require("../visibility");
 const { getOutreachContext } = require("../memory/outreachContext");
 const { buildMemory } = require("../memory/buildMemory");
+const { listenTickets } = require("../listen/tickets");
 
 const router = Router();
 
@@ -509,6 +510,30 @@ router.post(
       if (!FINISHED.has(status)) await call.update({ status: "completed" });
     }
     res.sendStatus(204);
+  }),
+);
+
+// A single-use ticket for the tab's listen socket. The fork itself starts
+// when that socket connects, so a ticket that is never used never starts a
+// billed fork. Owners only; the switch is checked first so that, while off,
+// the route looks absent to everyone.
+router.post(
+  "/:callSid/listen",
+  safe(async (req, res) => {
+    if (!getConfig().listenEnabled) return res.sendStatus(404);
+    if (req.user.role !== "owner") return res.sendStatus(403);
+    const row = await visibleCall(req);
+    if (!row) return res.sendStatus(404);
+    if (!live.get(row.call_sid))
+      return res.status(409).json({ error: "The call isn't live." });
+    res.set("Cache-Control", "no-store");
+    res.json({
+      ticket: listenTickets.issue({
+        userId: req.user.id,
+        workspaceId: req.workspace.id,
+        callSid: row.call_sid,
+      }),
+    });
   }),
 );
 

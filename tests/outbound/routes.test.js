@@ -39,6 +39,7 @@ const { lineScope } = require("../../src/visibility");
 const live = require("../../src/outbound/live");
 const { publish } = require("../../src/messageEvents");
 const routes = require("../../src/outbound/routes");
+const { listenTickets } = require("../../src/listen/tickets");
 
 const ws = "00000000-0000-4000-8000-000000000001";
 const profileId = "00000000-0000-4000-8000-0000000000b1";
@@ -753,5 +754,54 @@ describe("live list and access by line visibility", () => {
     } finally {
       delete process.env.LISTEN_ENABLED;
     }
+  });
+
+  describe("POST /:callSid/listen", () => {
+    beforeEach(() => {
+      process.env.LISTEN_ENABLED = "true";
+      store.getAiCall.mockResolvedValue(inboundRow());
+    });
+    afterEach(() => delete process.env.LISTEN_ENABLED);
+
+    test("POST /:callSid/listen is 404 while LISTEN_ENABLED is off", async () => {
+      delete process.env.LISTEN_ENABLED;
+      reg(sid, meta());
+      expect((await post(`/ai-calls/${sid}/listen`, {})).status).toBe(404);
+      // Even for a member: the switch is checked first.
+      user = { id: "m", role: "member" };
+      expect((await post(`/ai-calls/${sid}/listen`, {})).status).toBe(404);
+    });
+
+    test("it is 403 for a member", async () => {
+      user = { id: "m", role: "member" };
+      reg(sid, meta());
+      expect((await post(`/ai-calls/${sid}/listen`, {})).status).toBe(403);
+    });
+
+    test("it is 404 for a call the owner can't see", async () => {
+      reg(sid, meta({ line: hiddenLine }));
+      expect((await post(`/ai-calls/${sid}/listen`, {})).status).toBe(404);
+    });
+
+    test("it is 409 for a call that is not live", async () => {
+      const res = await post(`/ai-calls/${sid}/listen`, {});
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "The call isn't live." });
+    });
+
+    test("it returns a ticket for an owner on a live visible call", async () => {
+      reg(sid, meta());
+      const res = await post(`/ai-calls/${sid}/listen`, {});
+      expect(res.status).toBe(200);
+      const { ticket } = await res.json();
+      expect(ticket).toMatch(/^[0-9a-f]{64}$/);
+      expect(listenTickets.consume(ticket)).toEqual({
+        userId: owner.id,
+        workspaceId: ws,
+        callSid: sid,
+      });
+      // The fork starts when the tab's socket connects, not here.
+      expect(getProvider).not.toHaveBeenCalled();
+    });
   });
 });

@@ -32,4 +32,9 @@ function createTickets({ ttlMs = 30_000, now = Date.now } = {}) {
   return { issue, consume, size };
 }
 
-module.exports = { createTickets };
+// The app's two instances: tickets the listen route issues to a tab, and the
+// secrets a listen fork carries to prove the Twilio socket is ours.
+const listenTickets = createTickets();
+const forkSecrets = createTickets();
+
+module.exports = { createTickets, listenTickets, forkSecrets };

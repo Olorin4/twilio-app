@@ -501,6 +501,26 @@ Main routes as in Phase 3a. The drawer's Outreach section keeps working (it
 does not depend on `MEMORY_ENABLED`). The migration stays in place; it is
 additive.
 
+### Listening in
+
+An owner can listen to a live AI call from the call's view in the browser. The
+first owner to press Listen makes the app ask Twilio for a copy of the call's
+audio (a Media Stream fork of both sides). The app mixes the two sides and
+sends them to every owner listening to that call. The fork stops when the last
+listener leaves (Stop, a closed tab, or a dropped connection, found within
+about 30 seconds) or when the call ends. The person on the call hears nothing
+different, and nothing is recorded: the audio is only passed through. Design:
+`docs/superpowers/specs/2026-11-30-phase-3c-listen-in-design.md`.
+
+- Owners only. Members get no Listen button, and the listen route refuses them.
+- Cost: Twilio bills Media Streams at $0.0044 a minute, only while someone
+  listens.
+- Switch: `LISTEN_ENABLED` (off by default in `.env.example`). Listening is
+  possible only when it is exactly `true`. Off, the listen route answers 404.
+- Twilio connects to `/listen/ws` (or `/webhooks/<connection>/listen/ws`), and
+  the tab to `/ai-calls/listen`. Both are WebSocket paths, so any proxy in
+  front of the app must pass WebSocket upgrades on them.
+
 ### Contact timeline and screen pop
 
 `GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most

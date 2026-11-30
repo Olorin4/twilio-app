@@ -36,8 +36,13 @@ app.use(router);
 
 // Create http server and run it:
 const server = http.createServer(app);
-// The AI receptionist's ConversationRelay WebSocket shares this server.
-require("./src/receptionist/server").attach(server);
+// Listening in (the Twilio fork and the owners' tabs) and the AI
+// receptionist's ConversationRelay WebSocket share this server. The
+// receptionist refuses any other path, except the ones listening in claims.
+const listen = require("./src/listen/server").attach(server);
+require("./src/receptionist/server").attach(server, {
+  passThrough: listen.claims,
+});
 const port = process.env.PORT || 3001;
 server.listen(port, () => console.log("Express server running on *:" + port));
 // Logs loudly (never crashes) when migration 013 has not been run.
