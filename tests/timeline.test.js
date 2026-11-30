@@ -333,8 +333,14 @@ test("every source query carries the visibility condition", async () => {
   expect(sql).toContain(
     "AND (s.assist OR COALESCE(s.notes, '') <> '' OR s.outcome IS NOT NULL)",
   );
-  // The leads condition carries its third, owners-only param.
-  expect(agents.params).toEqual([memberScope.clientPrefix, [SHARED], false]);
+  // The leads condition carries its owners-only flag, then the lines an
+  // outbound call with no call_logs row is judged by.
+  expect(agents.params).toEqual([
+    memberScope.clientPrefix,
+    [SHARED],
+    false,
+    [SHARED],
+  ]);
 });
 
 test("limit defaults to 20 and is capped at 50", async () => {

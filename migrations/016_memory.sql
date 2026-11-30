@@ -19,4 +19,9 @@ CREATE TABLE IF NOT EXISTS outreach_context (
 ALTER TABLE receptionist_calls
   ADD COLUMN IF NOT EXISTS memory_snapshot text;
 
+-- The line an outbound AI call was placed from, so the call follows that
+-- line's visibility before Twilio's call_logs row arrives (reconciliation).
+ALTER TABLE receptionist_calls
+  ADD COLUMN IF NOT EXISTS line_number text;
+
 COMMIT;

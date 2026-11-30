@@ -233,6 +233,7 @@ async function placeCall(req, res, { config, body, to, workspaceId }) {
         callerNotesSnapshot: callerNotes,
         memorySnapshot,
         placedBy: req.user.id,
+        lineNumber: provider.phoneNumber,
       });
     } catch (error) {
       // Nothing tracks this call, so hang it up rather than leave it billing.

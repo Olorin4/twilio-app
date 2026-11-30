@@ -214,7 +214,7 @@ suite("Users schema and store against PostgreSQL", () => {
           ended_at timestamptz,
           direction text NOT NULL DEFAULT 'inbound', brief text,
           caller_notes_snapshot text, placed_by uuid, answered_by text,
-          owner_notes jsonb, memory_snapshot text);
+          owner_notes jsonb, memory_snapshot text, line_number text);
         CREATE TABLE driver (
           id int, first_name text, last_name text, company_id int);
         CREATE TABLE company (id int, name text);
@@ -1079,6 +1079,45 @@ suite("Users schema and store against PostgreSQL", () => {
         expect(text).toContain("Notes: shared session");
         expect(text).not.toContain("secret");
         expect(text).not.toContain("older items");
+      });
+
+      test("an outbound AI call with no call_logs row yet follows the line it was placed from", async () => {
+        // Twilio's call_logs row for a REST-placed call arrives only with
+        // reconciliation, up to 15 minutes later.
+        const OUT = "+12025550668";
+        const store = require("../src/receptionist/store");
+        const { agentScope, lineScope } = require("../src/visibility");
+        const { buildMemory } = require("../src/memory/buildMemory");
+        await db.query(`
+          INSERT INTO receptionist_calls (call_sid, workspace_id, from_number, direction, line_number, started_at, ended_at, outcome, summary) VALUES
+            ('CO70', '${W}', '${OUT}', 'outbound', '${SHARED}', now() - interval '5 minutes', now(), 'prospect', 'Placed from the shared line'),
+            ('CO71', '${W}', '${OUT}', 'outbound', '${PERSONAL}', now() - interval '6 minutes', now(), 'prospect', 'secret placed from the personal line'),
+            ('CO72', '${W}', '${OUT}', 'outbound', NULL, now() - interval '7 minutes', now(), 'prospect', 'secret placed from an unknown line');
+        `);
+        const text = await buildMemory({ workspaceId: W, phone: OUT });
+        expect(text).toContain("Placed from the shared line");
+        expect(text).not.toContain("secret");
+        const { entries } = await require("../src/timeline").contactTimeline({
+          scope: await agentScope(W),
+          workspaceId: W,
+          phone: OUT,
+          limit: 50,
+          identityOnly: true,
+        });
+        expect(entries.map((e) => [e.id, e.line])).toEqual([["CO70", SHARED]]);
+        // Leads: the member sees the call on their line; owners, as before,
+        // every call with no call_logs row.
+        const mine = (rows) =>
+          rows
+            .map((row) => row.call_sid)
+            .filter((sid) => sid.startsWith("CO7"))
+            .sort();
+        expect(
+          mine(await store.listCalls(W, await lineScope(member, W))),
+        ).toEqual(["CO70"]);
+        expect(
+          mine(await store.listCalls(W, await lineScope(owner, W))),
+        ).toEqual(["CO70", "CO71", "CO72"]);
       });
     });
   });

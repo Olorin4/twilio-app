@@ -203,8 +203,9 @@ function timelineQuery(conditions, { identityOnly = false } = {}) {
       UNION ALL
       SELECT 'agent_call'::text, c.call_sid, c.started_at,
         COALESCE(c.direction, 'inbound'),
-        (SELECT CASE WHEN c.direction = 'outbound' THEN lc.from_number ELSE lc.to_number END FROM call_logs lc WHERE lc.call_sid = c.call_sid
+        COALESCE((SELECT CASE WHEN c.direction = 'outbound' THEN lc.from_number ELSE lc.to_number END FROM call_logs lc WHERE lc.call_sid = c.call_sid
            AND lc.workspace_id = c.workspace_id ORDER BY lc.id LIMIT 1),
+          CASE WHEN c.direction = 'outbound' THEN c.line_number END),
         ${columns({
           outcome: "COALESCE(c.outcome, 'failed')",
           summary: "c.summary",

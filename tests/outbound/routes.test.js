@@ -168,6 +168,9 @@ test("places a call from the agent's line with machine detection", async () => {
       to,
       callerNotesSnapshot: "likes email",
       placedBy: owner.id,
+      // The placing line, so the call follows its visibility before
+      // reconciliation brings the call_logs row.
+      lineNumber: "+14045550000",
     }),
   );
   expect(publish).toHaveBeenCalled();

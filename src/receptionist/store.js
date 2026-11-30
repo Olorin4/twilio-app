@@ -8,8 +8,11 @@ const { lineCondition } = require("../visibility");
 
 /* Whether the person may see a lead (alias c), with params numbered from
 firstParam. A lead follows its call's dialed line (the call_logs row's
-to_number, in the same workspace) under the visibility scope; a lead whose
-call row is missing is visible to owners only. No scope sees nothing. */
+to_number, in the same workspace) under the visibility scope. A lead whose
+call row is missing is visible to owners; to anyone else only when it is an
+outbound call whose placing line (line_number, recorded when it was placed:
+its call_logs row arrives only with reconciliation) is one of their visible
+lines. No scope sees nothing. */
 function leadCondition(scope, firstParam) {
   const line = lineCondition(
     scope,
@@ -18,10 +21,13 @@ function leadCondition(scope, firstParam) {
     firstParam,
   );
   const logged = `SELECT 1 FROM call_logs vc WHERE vc.call_sid = c.call_sid AND vc.workspace_id = c.workspace_id`;
+  const all = scope?.all === true;
   return {
     sql: `(CASE WHEN EXISTS (${logged}) THEN EXISTS (${logged} AND ${line.sql})
-      ELSE $${firstParam + 2}::boolean END)`,
-    params: [...line.params, scope?.all === true],
+      WHEN $${firstParam + 2}::boolean THEN true
+      ELSE c.direction = 'outbound' AND c.line_number IS NOT NULL
+        AND c.line_number = ANY($${firstParam + 3}::text[]) END)`,
+    params: [...line.params, all, all ? [] : (scope?.visible ?? [])],
   };
 }
 
@@ -95,7 +101,8 @@ async function startCall({
 }
 
 // An outbound call is recorded right after Twilio accepts it, so webhooks
-// that arrive first must tolerate a missing row. from_number holds the other party's number, as for inbound calls.
+// that arrive first must tolerate a missing row. from_number holds the other party's number, as for inbound calls;
+// line_number the line it was placed from.
 async function startOutboundCall({
   callSid,
   workspaceId,
@@ -106,13 +113,14 @@ async function startOutboundCall({
   callerNotesSnapshot,
   memorySnapshot,
   placedBy,
+  lineNumber,
 }) {
   await pool.query(
     `INSERT INTO receptionist_calls
        (call_sid, workspace_id, provider_connection_id, from_number,
         agent_profile_id, direction, brief, caller_notes_snapshot, memory_snapshot,
-        placed_by)
-     VALUES ($1, $2, $3, $4, $5, 'outbound', $6, $7, $8, $9)
+        placed_by, line_number)
+     VALUES ($1, $2, $3, $4, $5, 'outbound', $6, $7, $8, $9, $10)
      ON CONFLICT (call_sid) DO NOTHING`,
     [
       callSid,
@@ -124,6 +132,7 @@ async function startOutboundCall({
       callerNotesSnapshot || null,
       memorySnapshot || null,
       placedBy || null,
+      lineNumber || null,
     ],
   );
 }

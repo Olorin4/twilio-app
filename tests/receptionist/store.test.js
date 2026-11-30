@@ -85,6 +85,7 @@ test("setStatus reports whether a row in the workspace changed", async () => {
     [],
     [],
     true,
+    [],
   ]);
   pool.query.mockResolvedValueOnce({ rowCount: 0 });
   expect(await store.setStatus(ws, sid, "called")).toBe(false);
@@ -139,7 +140,7 @@ test("listCalls hides calls still in progress and reports stale ones as failed",
   const [sql, params] = pool.query.mock.calls[0];
   expect(sql).toMatch(/ended_at IS NOT NULL OR (c\.)?started_at < now\(\) - /);
   expect(sql).toMatch(/COALESCE\((c\.)?outcome, 'failed'\) AS outcome/);
-  expect(params).toEqual([ws, 50, [], [], true]);
+  expect(params).toEqual([ws, 50, [], [], true, []]);
 });
 
 test("every lead query follows the dialed line's visibility", async () => {
@@ -153,8 +154,12 @@ test("every lead query follows the dialed line's visibility", async () => {
       /FROM call_logs vc WHERE vc\.call_sid = c\.call_sid AND vc\.workspace_id = c\.workspace_id/,
     );
     expect(sql).toMatch(/vc\.to_number/);
-    // A lead with no call row: owners only.
-    expect(params.slice(-3)).toEqual(["client:uabc_", ["+1"], false]);
+    // A lead with no call row: owners, or an outbound call whose placing
+    // line is visible.
+    expect(sql).toMatch(
+      /ELSE c\.direction = 'outbound' AND c\.line_number IS NOT NULL\s+AND c\.line_number = ANY\(\$\d+::text\[\]\) END/,
+    );
+    expect(params.slice(-4)).toEqual(["client:uabc_", ["+1"], false, ["+1"]]);
   }
 });
 
@@ -293,7 +298,12 @@ test("a member who may see the agent's line sees its outbound call", async () =>
   expect(sql).toMatch(
     /CASE WHEN c\.direction = 'outbound' THEN vc\.from_number ELSE vc\.to_number END/,
   );
-  expect(params.slice(-3)).toEqual([null, ["+15550000001"], false]);
+  expect(params.slice(-4)).toEqual([
+    null,
+    ["+15550000001"],
+    false,
+    ["+15550000001"],
+  ]);
 });
 
 test("saveMemorySnapshot stores the memory an inbound agent used on its call", async () => {
@@ -304,4 +314,20 @@ test("saveMemorySnapshot stores the memory an inbound agent used on its call", a
     /UPDATE receptionist_calls SET memory_snapshot = \$2 WHERE call_sid = \$1/,
   );
   expect(params).toEqual([sid, "<history>\nx\n</history>"]);
+});
+
+test("startOutboundCall records the line the call was placed from", async () => {
+  pool.query.mockResolvedValue({ rowCount: 1 });
+  await store.startOutboundCall({
+    callSid: sid,
+    workspaceId: ws,
+    connectionId: "conn-1",
+    to: "+15551230009",
+    lineNumber: "+15550000001",
+  });
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/placed_by, line_number\)/);
+  expect(sql).toMatch(/\$10\)/);
+  expect(params[3]).toBe("+15551230009");
+  expect(params[9]).toBe("+15550000001");
 });

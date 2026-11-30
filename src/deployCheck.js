@@ -28,7 +28,10 @@ const SCHEMA_SQL = `SELECT
     WHERE table_schema = current_schema() AND table_name = 'outreach_context') AS outreach_context_table,
   EXISTS (SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'receptionist_calls'
-      AND column_name = 'memory_snapshot') AS memory_snapshot_column`;
+      AND column_name = 'memory_snapshot') AS memory_snapshot_column,
+  EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'receptionist_calls'
+      AND column_name = 'line_number') AS line_number_column`;
 
 function environmentProblems(env) {
   const problems = [];
@@ -98,6 +101,10 @@ async function databaseProblems(db) {
   if (!schema.memory_snapshot_column)
     problems.push(
       "Migration 016 (memory) has not run: receptionist_calls.memory_snapshot is missing (npm run migrate:memory).",
+    );
+  if (!schema.line_number_column)
+    problems.push(
+      "Migration 016 (memory) has not run: receptionist_calls.line_number is missing (npm run migrate:memory).",
     );
   // Once the main number is a connection line there is no legacy caller ID,
   // so Iron Wing must have a line chosen for calling (see legacyLine.js).

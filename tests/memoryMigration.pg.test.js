@@ -82,8 +82,10 @@ suite("Migration 016 (memory) against PostgreSQL", () => {
     }
   });
 
-  test("016 adds outreach_context and memory_snapshot, rerunnable", async () => {
-    expect(await columns("receptionist_calls")).toContain("memory_snapshot");
+  test("016 adds outreach_context, memory_snapshot and line_number, rerunnable", async () => {
+    expect(await columns("receptionist_calls")).toEqual(
+      expect.arrayContaining(["memory_snapshot", "line_number"]),
+    );
     expect(await columns("outreach_context")).toEqual(
       expect.arrayContaining([
         "workspace_id",
@@ -112,5 +114,11 @@ suite("Migration 016 (memory) against PostgreSQL", () => {
     const call = await insertCall({ memory_snapshot: "<history>x</history>" });
     expect(call.memory_snapshot).toBe("<history>x</history>");
     expect((await insertCall({})).memory_snapshot).toBeNull();
+    const placed = await insertCall({
+      direction: "outbound",
+      line_number: "+12025550111",
+    });
+    expect(placed.line_number).toBe("+12025550111");
+    expect((await insertCall({})).line_number).toBeNull();
   });
 });
