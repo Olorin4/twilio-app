@@ -72,6 +72,10 @@ if (!global.cleanupScheduled) {
   if (require("./src/outreachIntake/sender").start())
     console.log("Outreach intake sender started.");
   require("./src/callAssist/worker").startWorker();
+  // Nightly stage refresh of the kept outreach copy; off unless memory and
+  // the outreach settings are all on.
+  if (require("./src/memory/refreshJob").startRefreshJob())
+    console.log("Outreach stage refresh scheduled.");
   // setInterval(cleanupOldLogs, 365 * 24 * 60 * 60 * 1000); // Cleanup every year
   console.log("🔄 Auto-sync for calls & messages scheduled.");
 }
