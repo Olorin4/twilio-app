@@ -2,18 +2,20 @@
 them directly. Email text is untrusted: these return it unchanged, and the
 view must render it as plain text. */
 
-const STAGES = {
+// Outreach's SalesStage enum, exactly (its prisma schema).
+export const STAGE_LABELS = Object.freeze({
   NEW: "New",
   CONTACTED: "Contacted",
-  REPLIED: "Replied",
-  MEETING_BOOKED: "Meeting booked",
+  QUALIFIED: "Qualified",
+  TERMS_REVIEW: "Terms review",
+  PACKET_SENT: "Packet sent",
   WON: "Won",
   LOST: "Lost",
-};
+});
 
 export function stageLabel(stage) {
   if (!stage) return "";
-  if (STAGES[stage]) return STAGES[stage];
+  if (Object.hasOwn(STAGE_LABELS, stage)) return STAGE_LABELS[stage];
   const words = String(stage).toLowerCase().replace(/_/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

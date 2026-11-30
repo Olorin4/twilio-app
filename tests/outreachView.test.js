@@ -7,14 +7,25 @@ const source = fs
     "utf8",
   )
   .replace(/export (function|const)/g, "$1");
-const { stageLabel, emailRows, asOfLabel, dueLabel, showable } =
+const { STAGE_LABELS, stageLabel, emailRows, asOfLabel, dueLabel, showable } =
   vm.runInNewContext(
-    `${source}\n({ stageLabel, emailRows, asOfLabel, dueLabel, showable })`,
+    `${source}\n({ STAGE_LABELS, stageLabel, emailRows, asOfLabel, dueLabel, showable })`,
   );
 
-test("stage labels", () => {
+test("stage labels mirror outreach's SalesStage enum exactly", () => {
+  // apps/api/prisma/schema.prisma, enum SalesStage, in outreach.
+  expect(JSON.parse(JSON.stringify(STAGE_LABELS))).toEqual({
+    NEW: "New",
+    CONTACTED: "Contacted",
+    QUALIFIED: "Qualified",
+    TERMS_REVIEW: "Terms review",
+    PACKET_SENT: "Packet sent",
+    WON: "Won",
+    LOST: "Lost",
+  });
   expect(stageLabel("CONTACTED")).toBe("Contacted");
-  expect(stageLabel("MEETING_BOOKED")).toBe("Meeting booked");
+  expect(stageLabel("TERMS_REVIEW")).toBe("Terms review");
+  expect(stageLabel("PACKET_SENT")).toBe("Packet sent");
   expect(stageLabel(null)).toBe("");
 });
 
