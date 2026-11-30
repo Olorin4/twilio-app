@@ -91,4 +91,44 @@ describe("callWindow", () => {
     }
     expect(Object.keys(AREA_CODE_ZONES).length).toBeGreaterThan(380);
   });
+
+  test("non-US/Canada and non-geographic codes are refused", () => {
+    const noon = new Date("2026-12-01T17:00:00Z");
+    for (const num of [
+      "+18765551234",
+      "+19005551234",
+      "+18005551234",
+      "+10125551234",
+      "+11235551234",
+      "+14115551234",
+      "+15005551234",
+    ]) {
+      const r = callWindow(num, noon);
+      expect(r.allowed).toBe(false);
+      expect(r.reason).toBe(NOT_NANP);
+    }
+  });
+
+  test("unmapped, not-denied codes use the Eastern rule", () => {
+    expect(
+      callWindow("+19995551234", new Date("2026-12-01T17:00:00Z")).allowed,
+    ).toBe(true);
+    expect(
+      callWindow("+14645551234", new Date("2026-12-01T15:00:00Z")).allowed,
+    ).toBe(false);
+  });
+
+  test("867 uses the unknown rule", () => {
+    expect(AREA_CODE_ZONES["867"]).toBeUndefined();
+    const r = callWindow("+18675551234", new Date("2026-12-01T15:00:00Z"));
+    expect(r.zone).toBe("America/New_York");
+    expect(r.allowed).toBe(false);
+    expect(r.reason).toBe(
+      "Unknown area code: AI calls are allowed 11 AM–9 PM Eastern.",
+    );
+  });
+
+  test("346 is Central", () => {
+    expect(AREA_CODE_ZONES["346"]).toBe("America/Chicago");
+  });
 });

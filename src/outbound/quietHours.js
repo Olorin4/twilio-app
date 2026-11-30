@@ -1,4 +1,4 @@
-const { AREA_CODE_ZONES } = require("./areaCodes");
+const { AREA_CODE_ZONES, isNonUsCanadaCode } = require("./areaCodes");
 
 const NANP_REASON = "AI calls go only to US and Canada numbers.";
 const UNKNOWN_ZONE = "America/New_York";
@@ -17,6 +17,9 @@ function callWindow(phone, now = new Date()) {
   }
 
   const known = AREA_CODE_ZONES[match[1]];
+  if (!known && isNonUsCanadaCode(match[1])) {
+    return { allowed: false, zone: "", localTime: "", reason: NANP_REASON };
+  }
   const zone = known || UNKNOWN_ZONE;
   const hours = known ? KNOWN_HOURS : UNKNOWN_HOURS;
 

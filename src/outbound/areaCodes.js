@@ -1,16 +1,17 @@
-// NANP area code -> IANA time zone, for US and Canada codes in service
-// (including US territories). Compiled from the North American Numbering Plan
-// Administrator's geographic area code assignments (nationalnanpa.com) and the
-// CRTC list for Canada, with each code placed in the zone that holds most of
-// its population. Where a code straddles two zones, the larger-population zone
-// wins (e.g. 867 is placed in Mountain, 606 in Eastern).
+// NANP area code -> IANA time zone for US and Canada geographic codes in
+// service (including US territories). Written from knowledge of the NANPA and
+// CRTC assignments, not generated from a feed: verify against nationalnanpa.com
+// before relying on a specific code. Each code is placed in the zone that holds
+// most of its population. Overlays not yet confirmed in service (327, 464, 730)
+// are left out on purpose; a missing code falls to the unknown rule in
+// quietHours.js (11 AM-9 PM Eastern), which is the safe fallback.
 //
-// Non-geographic codes (800-series toll-free, 900, 500/533/544/566/577/588,
-// 700) and non-US/Canada NANP countries (Caribbean) are deliberately absent so
-// callWindow() treats them as unknown.
+// 867 (Yukon, NWT, Nunavut) is deliberately absent: its territories sit in
+// different zones, so it uses the unknown rule too.
 //
-// Written as zone -> codes for readability, then inverted into the lookup.
-
+// Non-US/Canada and non-geographic codes are NOT listed here; see
+// NON_US_CANADA_CODES below.
+//
 const ZONE_CODES = {
   "America/New_York": `
     201 202 203 207 212 215 216 220 223 227 229 231 234 239 240 248 252 260 267
@@ -24,7 +25,7 @@ const ZONE_CODES = {
     934 937 941 943 947 948 954 959 973 978 980 984 989
   `,
   "America/Chicago": `
-    205 210 214 217 218 219 224 225 228 251 254 256 262 270 274 281 308 309 312
+    346 205 210 214 217 218 219 224 225 228 251 254 256 262 270 274 281 308 309 312
     314 316 318 319 320 325 331 334 337 361 364 402 405 409 414 417 430 432 448
     469 479 501 504 507 512 515 531 534 539 557 563 572 573 580 601 605 608 612
     615 618 620 629 630 636 641 651 659 660 662 682 701 708 712 713 715 726 731
@@ -55,7 +56,7 @@ const ZONE_CODES = {
   `,
   "America/Winnipeg": `204 431 584`,
   "America/Regina": `306 474 639`,
-  "America/Edmonton": `358 368 403 587 780 825 867`,
+  "America/Edmonton": `358 368 403 587 780 825`,
   "America/Vancouver": `236 250 257 604 672 778`,
   "America/Halifax": `506 782 902`,
   "America/St_Johns": `709 879`,
@@ -68,4 +69,20 @@ for (const [zone, list] of Object.entries(ZONE_CODES)) {
   }
 }
 
-module.exports = { AREA_CODE_ZONES };
+// Codes that are not US or Canada geographic numbers: other NANP countries
+// (Caribbean, Bermuda) and non-geographic or premium-rate services. Checked
+// only after the table, so a geographic code never lands here by accident.
+const NON_US_CANADA_CODES = new Set(
+  `242 246 264 268 284 345 441 473 649 658 664 721 758 767 784 809 829 849 868 869 876
+   500 521 522 523 524 525 526 527 528 529 532 533 544 566 577 588 600 700 710
+   800 833 844 855 866 877 888 900`.split(/\s+/),
+);
+
+// First digit 0 or 1 is never a valid area code; N11 are service codes.
+function isNonUsCanadaCode(code) {
+  return (
+    NON_US_CANADA_CODES.has(code) || /^[01]/.test(code) || /^.11$/.test(code)
+  );
+}
+
+module.exports = { AREA_CODE_ZONES, isNonUsCanadaCode };
