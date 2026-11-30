@@ -2015,6 +2015,7 @@ function App() {
               key={`${workspaceId}:${normalizePhone(number)}:${aiCall?.callSid || ""}`}
               workspaceId={workspaceId}
               phone={normalizePhone(number)}
+              isOwner={canAiCall}
               personaName={
                 aiCall || dialMode === "ai"
                   ? (aiCall || aiDraft).personaName || "The agent"

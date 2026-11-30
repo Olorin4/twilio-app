@@ -4,6 +4,13 @@ import { apiFetch } from "./api";
 import { Script } from "./Leads";
 import { callerIdNote } from "./leadCard.mjs";
 import { findContact, latestAiCall } from "./aiCall.mjs";
+import {
+  asOfLabel,
+  dueLabel,
+  emailRows,
+  showable,
+  stageLabel,
+} from "./outreachView.mjs";
 
 const MAX_NOTES = 2000;
 
@@ -27,6 +34,100 @@ function entryLine(entry) {
   return [day, kind, entry.summary].filter(Boolean).join(" · ");
 }
 
+/* The outreach stage, next action, onboarding and email thread for the
+number: the kept copy at once, then a fresh one. Owners only, and the
+request is never made for anyone else. Email text is untrusted: it is shown
+as plain text only. Nothing shows for an unknown or ambiguous number. */
+function OutreachPart({ workspaceId, phone }) {
+  const [data, setData] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [round, setRound] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const headers = { "X-Workspace-Id": workspaceId };
+    const url = `/contacts/${encodeURIComponent(phone)}/outreach`;
+    const read = async (query) => {
+      const response = await apiFetch(url + query, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error();
+      return response.json();
+    };
+    const timer = setTimeout(async () => {
+      let kept = null;
+      try {
+        kept = await read("");
+        if (controller.signal.aborted) return;
+        setData(kept);
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      setRefreshing(true);
+      try {
+        const fresh = await read("?fresh=1");
+        if (!controller.signal.aborted) setData(fresh);
+      } catch {
+        // The kept copy stays, with its own "as of" time.
+      }
+      if (!controller.signal.aborted) setRefreshing(false);
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [workspaceId, phone, round]);
+
+  const context = data?.context;
+  if (!showable(context)) return null;
+  const { opportunity, onboarding } = context;
+  const rows = emailRows(context.emails);
+  const asOf = asOfLabel(data.fetchedAt);
+  const due = dueLabel(opportunity?.nextActionDueAt);
+  return (
+    <div className="about-outreach">
+      <span className="about-label">Outreach</span>
+      {opportunity?.stage && (
+        <p>
+          <strong>{stageLabel(opportunity.stage)}</strong>
+          {opportunity.owner ? ` · ${opportunity.owner}` : ""}
+        </p>
+      )}
+      {opportunity?.nextAction && (
+        <p>
+          Next: {opportunity.nextAction}
+          {due ? ` · due ${due}` : ""}
+        </p>
+      )}
+      {onboarding?.state && <p>Onboarding: {onboarding.state}</p>}
+      {rows.map((row) => (
+        <details key={row.key} className="about-email">
+          <summary>
+            {row.who} · {row.subject}
+            {row.date ? ` · ${row.date}` : ""}
+          </summary>
+          <div className="about-email-text">{row.text}</div>
+        </details>
+      ))}
+      <div className="about-actions">
+        <small className="about-muted">
+          {refreshing ? "Refreshing…" : asOf}
+          {data.stale && !refreshing ? " · could not refresh" : ""}
+        </small>
+        <button
+          type="button"
+          className="button button-light"
+          disabled={refreshing}
+          onClick={() => setRound((n) => n + 1)}
+        >
+          Refresh
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* What the owner knows about the person on the drawer's number: the caller
 notes (editable; agents read them), the latest history, and the latest AI
 call's summary and script. Shown under the dial card in both modes, and
@@ -39,6 +140,7 @@ export default function AboutPerson({
   workspaceId,
   phone,
   showScript = true,
+  isOwner = false,
   personaName,
   leads,
   lead,
@@ -204,6 +306,7 @@ export default function AboutPerson({
           </small>
         </label>
       )}
+      {isOwner && <OutreachPart workspaceId={workspaceId} phone={phone} />}
       {entries?.length > 0 && (
         <>
           <span className="about-label">Latest</span>

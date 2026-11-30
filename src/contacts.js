@@ -8,6 +8,7 @@ const {
   parseInput: parseTimelineInput,
   TimelineInputError,
 } = require("./timeline");
+const { getOutreachContext } = require("./memory/outreachContext");
 const workspaceId = (req) => req.workspace?.id || IRON_WING_WORKSPACE_ID;
 
 const router = Router();
@@ -91,6 +92,28 @@ router.get("/:phone/timeline", async (req, res) => {
   } catch (error) {
     console.error("Contact timeline failed:", error.code || error.message);
     return res.status(500).json({ error: "Could not load the timeline." });
+  }
+});
+
+/* What the outreach system knows about this number, the same context the AI
+agents get. Owners only. The kept copy answers at once; ?fresh=1 asks
+outreach (6 s) and falls back to the kept copy. */
+router.get("/:phone/outreach", async (req, res) => {
+  if (req.user?.role !== "owner")
+    return res.status(403).json({ error: "Only an owner can see this." });
+  if (!/^\+[1-9]\d{7,14}$/.test(req.params.phone || ""))
+    return res.status(400).json({ error: "Enter a phone number." });
+  try {
+    const fresh = req.query?.fresh === "1";
+    return res.json(
+      await getOutreachContext(workspaceId(req), req.params.phone, {
+        fresh,
+        timeoutMs: 6000,
+      }),
+    );
+  } catch (error) {
+    console.error("Contact outreach failed:", error.code || error.message);
+    return res.status(500).json({ error: "Could not load outreach." });
   }
 });
 
