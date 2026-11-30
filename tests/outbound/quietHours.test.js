@@ -1,5 +1,8 @@
 const { callWindow } = require("../../src/outbound/quietHours");
-const { AREA_CODE_ZONES } = require("../../src/outbound/areaCodes");
+const {
+  AREA_CODE_ZONES,
+  isNonUsCanadaCode,
+} = require("../../src/outbound/areaCodes");
 
 const NOT_NANP = "AI calls go only to US and Canada numbers.";
 
@@ -36,14 +39,14 @@ describe("callWindow", () => {
   });
 
   test("unknown area code uses 11 AM-9 PM Eastern", () => {
-    const early = callWindow("+19995551234", new Date("2026-12-01T15:00:00Z"));
+    const early = callWindow("+14645551234", new Date("2026-12-01T15:00:00Z"));
     expect(early.allowed).toBe(false);
     expect(early.zone).toBe("America/New_York");
     expect(early.reason).toBe(
       "Unknown area code: AI calls are allowed 11 AM–9 PM Eastern.",
     );
     expect(
-      callWindow("+19995551234", new Date("2026-12-01T16:00:00Z")).allowed,
+      callWindow("+14645551234", new Date("2026-12-01T16:00:00Z")).allowed,
     ).toBe(true);
   });
 
@@ -111,7 +114,7 @@ describe("callWindow", () => {
 
   test("unmapped, not-denied codes use the Eastern rule", () => {
     expect(
-      callWindow("+19995551234", new Date("2026-12-01T17:00:00Z")).allowed,
+      callWindow("+14645551234", new Date("2026-12-01T17:00:00Z")).allowed,
     ).toBe(true);
     expect(
       callWindow("+14645551234", new Date("2026-12-01T15:00:00Z")).allowed,
@@ -130,5 +133,37 @@ describe("callWindow", () => {
 
   test("346 is Central", () => {
     expect(AREA_CODE_ZONES["346"]).toBe("America/Chicago");
+  });
+
+  test("pattern-denied ranges are refused", () => {
+    const noon = new Date("2026-12-01T17:00:00Z");
+    for (const code of [
+      "822",
+      "880",
+      "889",
+      "999",
+      "555",
+      "522",
+      "877",
+      "529",
+    ]) {
+      const r = callWindow(`+1${code}5551234`, noon);
+      expect(r.allowed).toBe(false);
+      expect(r.reason).toBe(NOT_NANP);
+    }
+  });
+
+  test("possible new geographic codes keep the Eastern rule", () => {
+    const early = new Date("2026-12-01T15:00:00Z");
+    for (const code of ["464", "327", "730"]) {
+      const r = callWindow(`+1${code}5551234`, early);
+      expect(r.zone).toBe("America/New_York");
+      expect(r.reason).toMatch(/^Unknown area code/);
+    }
+  });
+
+  test("no table code matches the denylist", () => {
+    const overlap = Object.keys(AREA_CODE_ZONES).filter(isNonUsCanadaCode);
+    expect(overlap).toEqual([]);
   });
 });

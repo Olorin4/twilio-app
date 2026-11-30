@@ -4,7 +4,9 @@
 // before relying on a specific code. Each code is placed in the zone that holds
 // most of its population. Overlays not yet confirmed in service (327, 464, 730)
 // are left out on purpose; a missing code falls to the unknown rule in
-// quietHours.js (11 AM-9 PM Eastern), which is the safe fallback.
+// quietHours.js (11 AM-9 PM Eastern). That rule exists for codes that may be
+// new US/Canada codes; non-geographic and foreign ranges are refused instead
+// (see isNonUsCanadaCode).
 //
 // 867 (Yukon, NWT, Nunavut) is deliberately absent: its territories sit in
 // different zones, so it uses the unknown rule too.
@@ -70,18 +72,32 @@ for (const [zone, list] of Object.entries(ZONE_CODES)) {
 }
 
 // Codes that are not US or Canada geographic numbers: other NANP countries
-// (Caribbean, Bermuda) and non-geographic or premium-rate services. Checked
-// only after the table, so a geographic code never lands here by accident.
-const NON_US_CANADA_CODES = new Set(
-  `242 246 264 268 284 345 441 473 649 658 664 721 758 767 784 809 829 849 868 869 876
-   500 521 522 523 524 525 526 527 528 529 532 533 544 566 577 588 600 700 710
-   800 833 844 855 866 877 888 900`.split(/\s+/),
+// (Caribbean, Bermuda) and non-geographic or premium-rate ranges. Denied by
+// pattern, not by listing, so unlisted members of a range are refused too.
+// Checked only after the table lookup. Whole first digits are never denied
+// (except 0 and 1), because new US/Canada geographic codes keep appearing.
+const FOREIGN_NANP_CODES = new Set(
+  `242 246 264 268 284 345 441 473 649 658 664 721 758 767 784 809 829 849 868 869 876`.split(
+    /\s+/,
+  ),
 );
 
-// First digit 0 or 1 is never a valid area code; N11 are service codes.
+const NON_GEOGRAPHIC_PATTERNS = [
+  /^[01]/, // never valid as an area code
+  /^.11$/, // N11 service codes
+  /^.9./, // N9X: reserved for expansion, none in service
+  /^8(\d)\1$/, // toll-free 8NN with equal last digits
+  /^88\d$/, // 880-889
+  /^5(\d)\1$/, // 5NN with equal last digits: 500, 522, 533, 544, 555, ...
+  /^52[1-9]$/, // 521-529 (520 is Tucson); 52X personal/M2M
+  /^53[23]$/, // 532, 533 (530, 531, 534, 539 are geographic)
+  /^(600|700|710|900)$/,
+];
+
 function isNonUsCanadaCode(code) {
   return (
-    NON_US_CANADA_CODES.has(code) || /^[01]/.test(code) || /^.11$/.test(code)
+    FOREIGN_NANP_CODES.has(code) ||
+    NON_GEOGRAPHIC_PATTERNS.some((re) => re.test(code))
   );
 }
 
