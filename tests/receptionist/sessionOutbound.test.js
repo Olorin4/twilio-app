@@ -34,6 +34,17 @@ const VOICEMAIL = voicemailLine({
   companyName: JACK.companyName,
   lineNumber: context.lineNumber,
 });
+// The voicemail goes out as one token the person's line cannot cut off,
+// and the call waits for it to play in full before hanging up.
+const VOICEMAIL_TEXT = {
+  type: "text",
+  token: VOICEMAIL,
+  last: true,
+  interruptible: false,
+};
+const VOICEMAIL_MS = VOICEMAIL.length * 80 + 2000;
+const NOTE_ARRIVED =
+  "(A note from the business arrived; act on it if it fits, without mentioning it.)";
 const prompt = (text) => ({ type: "prompt", voicePrompt: text, last: true });
 const partial = (text) => ({ type: "prompt", voicePrompt: text, last: false });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -202,9 +213,14 @@ test("holds the first reply until the machine verdict", async () => {
   expect(sent).toEqual([]);
   s.machineVerdict("machine_end_beep");
   await flush();
-  expect(sent).toEqual([{ type: "text", token: VOICEMAIL, last: true }]);
+  expect(sent).toEqual([VOICEMAIL_TEXT]);
   expect(VOICEMAIL).toMatch(/^Hi Francisco, this is Jack with /);
-  await jest.advanceTimersByTimeAsync(speakMs(VOICEMAIL) + 1);
+  // Longer than the capped estimate other lines get, so the number and the
+  // thanks are on the recording before the hang-up.
+  expect(VOICEMAIL_MS).toBeGreaterThan(speakMs(VOICEMAIL) + 2000);
+  await jest.advanceTimersByTimeAsync(VOICEMAIL_MS - 1);
+  expect(sent.some((m) => m.type === "end")).toBe(false);
+  await jest.advanceTimersByTimeAsync(1);
   expect(sent.at(-1)).toEqual(endMessage("voicemail"));
   expect(onFinished).toHaveBeenCalledTimes(1);
   expect(onFinished.mock.calls[0][0]).toMatchObject({ outcome: "voicemail" });
@@ -248,7 +264,7 @@ test("a greeting that is still playing holds the opener and the first reply", as
   expect(sent).toEqual([]);
   s.machineVerdict("machine_end_silence");
   await flush();
-  expect(sent).toEqual([{ type: "text", token: VOICEMAIL, last: true }]);
+  expect(sent).toEqual([VOICEMAIL_TEXT]);
   expect(agent.runTurn).not.toHaveBeenCalled();
 });
 
@@ -258,7 +274,7 @@ test("speech over the voicemail line does not keep the call alive", async () => 
   await flush();
   await s.handle({ type: "interrupt", utteranceUntilInterrupt: "Hi" });
   await s.handle(prompt("beep"));
-  await jest.advanceTimersByTimeAsync(speakMs(VOICEMAIL) + 1);
+  await jest.advanceTimersByTimeAsync(VOICEMAIL_MS);
   expect(sent.at(-1)).toEqual(endMessage("voicemail"));
   expect(agent.runTurn).not.toHaveBeenCalled();
   expect(onFinished.mock.calls[0][0].outcome).toBe("voicemail");
@@ -274,8 +290,14 @@ test("a machine verdict during the first turn drops it for the voicemail", async
   s.machineVerdict("machine_end_beep");
   await flush();
   expect(agent.runTurn.mock.calls[0][1].signal.aborted).toBe(true);
-  expect(sent.at(-1)).toEqual({ type: "text", token: VOICEMAIL, last: true });
-  await jest.advanceTimersByTimeAsync(speakMs(VOICEMAIL) + 1);
+  // What of the opener was sent is still spoken: the voicemail follows it
+  // after a space, not glued on, and closes the talk cycle.
+  expect(sent).toEqual([
+    { type: "text", token: "Hi Francisco, this is", last: false },
+    { type: "text", token: " ", last: false },
+    VOICEMAIL_TEXT,
+  ]);
+  await jest.advanceTimersByTimeAsync(VOICEMAIL_MS);
   expect(onFinished.mock.calls[0][0].outcome).toBe("voicemail");
 });
 
@@ -357,7 +379,7 @@ test("an owner note reaches the model but not the transcript", async () => {
   );
 });
 
-test("an owner note while a turn runs waits for the next turn", async () => {
+test("an owner note while a turn runs rides on the person's next words", async () => {
   const s = start();
   s.machineVerdict("human");
   const turn = heldTurn("Hi Francisco.");
@@ -379,6 +401,49 @@ test("an owner note while a turn runs waits for the next turn", async () => {
   // A note is sent once.
   await s.handle(prompt("Why do you ask?"));
   expect(lastUser(2).content).toBe("Why do you ask?");
+});
+
+test("an owner note while a turn runs reaches the model if the person stays silent", async () => {
+  const s = start();
+  s.machineVerdict("human");
+  const turn = heldTurn("Hi Francisco.");
+  agent.runTurn.mockImplementationOnce(turn.impl);
+  s.handle(prompt("Hello?"));
+  await flush();
+  s.ownerNote("Ask about charging");
+  turn.release();
+  await flush();
+  expect(agent.runTurn).toHaveBeenCalledTimes(1);
+  // Instead of "Are you still there?", the agent takes a turn for the note.
+  await jest.advanceTimersByTimeAsync(speakMs("Hi Francisco.") + 12001);
+  await flush();
+  expect(agent.runTurn).toHaveBeenCalledTimes(2);
+  expect(lastUser(1).content).toBe(
+    `${NOTE_ARRIVED}\n\n<owner_note>\nAsk about charging\n</owner_note>`,
+  );
+  expect(sent.some((m) => m.token === LINES.stillThere)).toBe(false);
+  // With the note delivered, silence is handled as usual.
+  await jest.advanceTimersByTimeAsync(
+    speakMs("Hi Francisco, this is Jack with Iron Wing.") + 12001,
+  );
+  expect(sent.at(-1).token).toBe(LINES.stillThere);
+});
+
+test("the note's silence turn waits while the person is talking", async () => {
+  const s = start();
+  s.machineVerdict("human");
+  const turn = heldTurn("Hi Francisco.");
+  agent.runTurn.mockImplementationOnce(turn.impl);
+  s.handle(prompt("Hello?"));
+  await flush();
+  s.ownerNote("Ask about charging");
+  turn.release();
+  await flush();
+  for (let elapsed = 0; elapsed < 30000; elapsed += 5000) {
+    await jest.advanceTimersByTimeAsync(5000);
+    await s.handle(partial("so what I was saying"));
+  }
+  expect(agent.runTurn).toHaveBeenCalledTimes(1);
 });
 
 test("a note before the call has opened rides with the first turn", async () => {
@@ -441,11 +506,11 @@ test("owner ending a running turn stops it first", async () => {
   s.endByOwner();
   await flush();
   expect(agent.runTurn.mock.calls[0][1].signal.aborted).toBe(true);
-  expect(sent.at(-1)).toEqual({
-    type: "text",
-    token: LINES.wrapUp,
-    last: true,
-  });
+  expect(sent).toEqual([
+    { type: "text", token: "So the reason I'm calling", last: false },
+    { type: "text", token: " ", last: false },
+    { type: "text", token: LINES.wrapUp, last: true },
+  ]);
   const record = await finishedRecord(s);
   expect(record.transcript.at(-1)).toEqual({
     role: "agent",

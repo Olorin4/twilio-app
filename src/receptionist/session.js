@@ -41,6 +41,11 @@ const OPEN_NOTE =
 const NOTE_ARRIVED =
   "(A note from the business arrived; act on it if it fits, without mentioning it.)";
 
+// How long to let the voicemail line play before hanging up. A recording
+// that is cut off loses the callback number, so this is not capped like
+// speakMs and leaves a margin for the number read digit by digit.
+const voicemailMs = (text) => String(text).length * 80 + 2000;
+
 // Roughly how long the voice takes to say `text`. Twilio does not report
 // when speech has finished, so waits that must not cut the agent off (the
 // goodbye before hanging up, the silence check) are sized from this.
@@ -133,6 +138,9 @@ function createSession({
   // voicemail line, or the owner's End call.
   let finalEnd = false;
   const pendingNotes = [];
+  // Agent tokens have gone out without a closing `last` token, and Twilio
+  // has not cut them off: the next fixed line must not be glued onto them.
+  let streamOpen = false;
 
   // The live view's copy of the transcript. Never worth failing a call over.
   function transcriptChanged() {
@@ -205,15 +213,29 @@ function createSession({
     silenceTimer = setTimeout(onSilence, speakMs(afterText) + SILENCE_MS);
   }
 
-  function sayFixed(line) {
+  function sayFixed(line, extra = {}) {
     transcript.push({ role: "agent", text: line });
     transcriptChanged();
     if (history) history.push({ role: "assistant", content: line });
-    safeSend({ type: "text", token: line, last: true });
+    streamOpen = false;
+    safeSend({ type: "text", token: line, last: true, ...extra });
+  }
+
+  // A fixed line that replaces a turn the session has just aborted. Twilio
+  // still speaks whatever of that turn it was sent, so the line follows it
+  // after a space and closes the talk cycle.
+  function sayFixedAfterAbort(line, extra) {
+    if (streamOpen) safeSend({ type: "text", token: " ", last: false });
+    sayFixed(line, extra);
   }
 
   // Ends the session once the closing words have had time to play.
-  function scheduleEnd(outcome, closingWords, callbackPromise) {
+  function scheduleEnd(
+    outcome,
+    closingWords,
+    callbackPromise,
+    waitMs = speakMs(closingWords),
+  ) {
     clearTimeout(silenceTimer);
     pendingEnd = { outcome, callbackPromise };
     endTimer = setTimeout(() => {
@@ -223,7 +245,7 @@ function createSession({
       // Twilio closes the socket after an end message; this is the backstop.
       const timer = setTimeout(() => close?.(), CLOSE_GRACE_MS);
       timer.unref?.();
-    }, speakMs(closingWords));
+    }, waitMs);
   }
 
   // Hangs up now, with nothing more to say.
@@ -236,6 +258,18 @@ function createSession({
 
   function onSilence() {
     if (finished || pendingEnd || current) return;
+    // An owner note that arrived during the last turn, and the person has
+    // said nothing since: the agent acts on it rather than asking whether
+    // they are still there. Speech restarts this timer, so the agent never
+    // starts over them.
+    if (opened && !finalEnd && pendingNotes.length) {
+      enqueue(() => {
+        if (finished || pendingEnd || current || finalEnd) return;
+        if (!pendingNotes.length) return;
+        return agentTurn(NOTE_ARRIVED);
+      });
+      return;
+    }
     if (silenceStage === 0) {
       silenceStage = 1;
       sayFixed(lines.stillThere);
@@ -340,6 +374,7 @@ function createSession({
       onText: (token) => {
         if (finished || controller.signal.aborted) return;
         streamed = true;
+        streamOpen = true;
         safeSend({ type: "text", token, last: false });
       },
     });
@@ -364,6 +399,7 @@ function createSession({
       scheduleEnd("failed", lines.fallback);
       return;
     }
+    streamOpen = false;
     safeSend({ type: "text", token: "", last: true });
     if (result.end) {
       const requestedAt = new Date(now());
@@ -424,6 +460,7 @@ function createSession({
 
   function onInterrupt(heard) {
     if (finished) return queue;
+    streamOpen = false; // Twilio has stopped speaking
     current?.abort();
     if (pendingEnd && pendingEnd.outcome !== "failed" && !finalEnd) {
       clearTimeout(endTimer);
@@ -559,14 +596,18 @@ function createSession({
         companyName: profile?.companyName,
         lineNumber: context.lineNumber,
       });
-      sayFixed(line);
-      scheduleEnd("voicemail", line);
+      // Any of an aborted opener already sent is spoken first, and may be
+      // on the recording before this. The line itself must not be cut off
+      // by noise on the line.
+      sayFixedAfterAbort(line, { interruptible: false });
+      scheduleEnd("voicemail", line, undefined, voicemailMs(line));
     });
   }
 
   // A note the owner typed during an outbound call, kept as typed. It goes
   // to the model with the next turn; an agent waiting in silence takes a
-  // turn for it now.
+  // turn for it now. A note that arrives mid-turn rides on the person's
+  // next words, or on a turn of its own if they stay silent (onSilence).
   function ownerNote(text) {
     if (!outbound || finished) return queue;
     pendingNotes.push(`<owner_note>\n${text}\n</owner_note>`);
@@ -595,7 +636,7 @@ function createSession({
       clearTimeout(timer);
     return enqueue(() => {
       if (finished) return;
-      sayFixed(lines.wrapUp);
+      sayFixedAfterAbort(lines.wrapUp);
       scheduleEnd(callerSpoke ? spokeOutcome : "abandoned", lines.wrapUp);
     });
   }
