@@ -40,22 +40,25 @@ const CLOSE = "\n</history>";
 const TRAILER_ROOM = 64;
 const DEFAULT_TIME_ZONE = "America/New_York";
 const PHONE = /^\+[1-9]\d{7,14}$/;
+const NO_SUMMARY_YET = "(summary not ready yet)";
+const NOTHING_SAID = "(nothing was said)";
 
 const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
 
-// Plain text on one line, with no angle brackets. Control characters and
-// line breaks become spaces, so no item can start a line of its own. Anything
-// that is not a string or a number reads as nothing.
+// Plain text on one line, with no angle brackets: < > and their lookalikes
+// (fullwidth, CJK and small forms) become ‹ ›. Control characters (C0 and C1,
+// NEL among them) and line breaks become spaces, so no item can start a line
+// of its own. Anything that is not a string or a number reads as nothing.
 function clean(value) {
   if (typeof value !== "string" && typeof value !== "number") return "";
   return (
     String(value)
-      .replace(/</g, "‹")
-      .replace(/>/g, "›")
+      .replace(/[<\uFF1C\u3008\u300A\uFE64]/g, "‹")
+      .replace(/[>\uFF1E\u3009\u300B\uFE65]/g, "›")
       // eslint-disable-next-line no-control-regex -- removing them is the point
-      .replace(/[\s\x00-\x1f\x7f]+/g, " ")
+      .replace(/[\s\x00-\x1f\x7f-\x9f]+/g, " ")
       .trim()
   );
 }
@@ -161,8 +164,10 @@ async function pageDetails(workspaceId, phone, entries) {
   };
 }
 
+// An AI call with no summary yet still shows, so the agent knows of it.
+// Nobody spoke on an abandoned call, so none will come.
 function agentCallText(row, entry) {
-  if (!row) return entry.summary;
+  if (!row) return entry.summary || NO_SUMMARY_YET;
   const parts = [];
   const summary = clean(row.summary);
   if (summary) parts.push(sentence(summary));
@@ -173,7 +178,8 @@ function agentCallText(row, entry) {
         `${clean(answer.question)}: ${clean(answer.answer) || "not answered"}`,
     );
   if (answers.length) parts.push(`Brief answers: ${answers.join("; ")}.`);
-  return parts.join(" ") || entry.summary;
+  if (parts.length) return parts.join(" ");
+  return row.outcome === "abandoned" ? NOTHING_SAID : NO_SUMMARY_YET;
 }
 
 function agentCallSource(row, entry) {
