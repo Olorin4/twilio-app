@@ -11,6 +11,8 @@ const { callWindow } = require("./quietHours");
 const live = require("./live");
 const { publish } = require("../messageEvents");
 const { requireOwner } = require("../security");
+const { getOutreachContext } = require("../memory/outreachContext");
+const { buildMemory } = require("../memory/buildMemory");
 
 const router = Router();
 router.use(requireOwner);
@@ -133,6 +135,27 @@ router.post(
   }),
 );
 
+// The <history> text for this person, fetched fresh (6 s) when the owner
+// presses Start. Memory never blocks a call: any failure means no memory.
+async function memoryFor(config, workspaceId, to) {
+  if (!config.memoryEnabled) return "";
+  try {
+    const outreach = await getOutreachContext(workspaceId, to, {
+      fresh: true,
+      timeoutMs: 6000,
+    });
+    return await buildMemory({
+      workspaceId,
+      phone: to,
+      outreach,
+      timeZone: config.hours.timeZone,
+    });
+  } catch (error) {
+    console.error("AI call memory not built:", error.message);
+    return "";
+  }
+}
+
 async function placeCall(req, res, { config, body, to, workspaceId }) {
   {
     const agents = await agentList(workspaceId);
@@ -162,6 +185,13 @@ async function placeCall(req, res, { config, body, to, workspaceId }) {
       });
 
     const contact = await store.findContact(workspaceId, to);
+    // Caller notes follow the shared-number rule: none when two or more
+    // saved contacts have this number.
+    const callerNotes =
+      (await store.countContacts(workspaceId, to)) === 1
+        ? contact?.notes || ""
+        : "";
+    const memorySnapshot = await memoryFor(config, workspaceId, to);
     const provider = await getProvider(workspaceId, agent.numberId);
     const base = `${(process.env.TWILIO_WEBHOOK_BASE_URL || "").replace(/\/$/, "")}/webhooks/${provider.id}/receptionist/outbound`;
     let call;
@@ -200,7 +230,8 @@ async function placeCall(req, res, { config, body, to, workspaceId }) {
         to,
         agentProfileId: profile.id,
         brief,
-        callerNotesSnapshot: contact?.notes || null,
+        callerNotesSnapshot: callerNotes,
+        memorySnapshot,
         placedBy: req.user.id,
       });
     } catch (error) {

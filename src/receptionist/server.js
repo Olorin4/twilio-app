@@ -144,6 +144,8 @@ function attach(httpServer, deps = {}) {
         context,
         profile,
         direction,
+        // The <history> block the call was placed with (outbound only so far).
+        memory: context.memory || null,
         // The owner's live view of a call the agent placed.
         onTranscript: outbound
           ? (entries) => live.publishTranscript(sid, entries)

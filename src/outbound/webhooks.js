@@ -103,6 +103,7 @@ async function answerTwiml(req) {
     lineNumber,
     callerNotes: row.caller_notes_snapshot || "",
     brief: row.brief || "",
+    memory: row.memory_snapshot || "",
   });
   return relayTwiml({
     token,

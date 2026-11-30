@@ -141,7 +141,21 @@ describe("outboundAnswer", () => {
       lineNumber: line,
       callerNotes: "Prefers mornings.",
       brief: "Ask about the load to Dallas.",
+      memory: "",
     });
+  });
+
+  test("answer passes the snapshot to the token context", async () => {
+    store.getOutboundCall.mockResolvedValue({
+      ...(await store.getOutboundCall()),
+      memory_snapshot: "<history>x</history>",
+    });
+    const res = response();
+    await outboundAnswer(request(), res);
+    const token = /name="token" value="([^"]+)"/.exec(
+      res.send.mock.calls[0][0],
+    )[1];
+    expect(tokens.consume(token, sid).memory).toBe("<history>x</history>");
   });
 
   test("an unknown person and an unlabelled line still connect", async () => {
@@ -166,6 +180,7 @@ describe("outboundAnswer", () => {
         personName: "",
         lineLabel: "",
         callerNotes: "",
+        memory: "",
         brief: "",
       }),
     );

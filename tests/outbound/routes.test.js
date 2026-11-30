@@ -5,6 +5,7 @@ jest.mock("../../src/receptionist/store", () => ({
   hasOpenOutboundCall: jest.fn(),
   countAgentCalls: jest.fn(),
   findContact: jest.fn(),
+  countContacts: jest.fn(),
   startOutboundCall: jest.fn(),
   getOutboundCall: jest.fn(),
   addOwnerNote: jest.fn(),
@@ -15,6 +16,10 @@ jest.mock("../../src/agentProfiles", () => ({
   listProfiles: jest.fn(),
   getProfile: jest.fn(),
 }));
+jest.mock("../../src/memory/outreachContext", () => ({
+  getOutreachContext: jest.fn(),
+}));
+jest.mock("../../src/memory/buildMemory", () => ({ buildMemory: jest.fn() }));
 jest.mock("../../src/providerContext", () => ({ getProvider: jest.fn() }));
 jest.mock("../../src/outbound/quietHours", () => ({ callWindow: jest.fn() }));
 const http = require("http");
@@ -22,6 +27,8 @@ const express = require("express");
 const store = require("../../src/receptionist/store");
 const { listProfiles, getProfile } = require("../../src/agentProfiles");
 const { getProvider } = require("../../src/providerContext");
+const { getOutreachContext } = require("../../src/memory/outreachContext");
+const { buildMemory } = require("../../src/memory/buildMemory");
 const { callWindow } = require("../../src/outbound/quietHours");
 const live = require("../../src/outbound/live");
 const { publish } = require("../../src/messageEvents");
@@ -84,6 +91,10 @@ beforeEach(() => {
       agent_profile_id: profileId,
     },
   ]);
+  delete process.env.MEMORY_ENABLED;
+  store.countContacts.mockResolvedValue(1);
+  getOutreachContext.mockResolvedValue({ context: null });
+  buildMemory.mockResolvedValue("");
   store.startOutboundCall.mockResolvedValue();
   store.hasOpenOutboundCall.mockResolvedValue(false);
   store.countAgentCalls.mockResolvedValue(0);
@@ -397,4 +408,68 @@ test("a Twilio refusal reaches the owner as 502 with its reason", async () => {
     "Twilio refused the call (code 21215): Number is blocked",
   );
   expect(store.startOutboundCall).not.toHaveBeenCalled();
+});
+
+describe("memory", () => {
+  const started = () => store.startOutboundCall.mock.calls[0][0];
+
+  test("builds memory and stores the snapshot", async () => {
+    process.env.MEMORY_ENABLED = "true";
+    const outreach = { context: { found: true }, stale: false };
+    getOutreachContext.mockResolvedValue(outreach);
+    buildMemory.mockResolvedValue("<history>x</history>");
+    expect((await place()).status).toBe(201);
+    expect(getOutreachContext).toHaveBeenCalledWith(ws, to, {
+      fresh: true,
+      timeoutMs: 6000,
+    });
+    expect(buildMemory).toHaveBeenCalledWith({
+      workspaceId: ws,
+      phone: to,
+      outreach,
+      timeZone: expect.any(String),
+    });
+    expect(started().memorySnapshot).toBe("<history>x</history>");
+  });
+
+  test("starts the call with the kept copy when outreach times out", async () => {
+    process.env.MEMORY_ENABLED = "true";
+    const kept = { context: { found: true }, stale: true };
+    getOutreachContext.mockResolvedValue(kept);
+    buildMemory.mockResolvedValue("<history>kept</history>");
+    expect((await place()).status).toBe(201);
+    expect(buildMemory.mock.calls[0][0].outreach).toBe(kept);
+    expect(started().memorySnapshot).toBe("<history>kept</history>");
+  });
+
+  test("a failing build still starts the call with an empty snapshot", async () => {
+    process.env.MEMORY_ENABLED = "true";
+    getOutreachContext.mockRejectedValue(new Error("boom"));
+    expect((await place()).status).toBe(201);
+    expect(started().memorySnapshot).toBe("");
+  });
+
+  test("memory disabled -> no outreach call, empty snapshot", async () => {
+    expect((await place()).status).toBe(201);
+    expect(getOutreachContext).not.toHaveBeenCalled();
+    expect(buildMemory).not.toHaveBeenCalled();
+    expect(started().memorySnapshot).toBe("");
+  });
+
+  test("a failed check builds no memory", async () => {
+    process.env.MEMORY_ENABLED = "true";
+    store.hasOpenOutboundCall.mockResolvedValue(true);
+    expect((await place()).status).toBe(409);
+    expect(getOutreachContext).not.toHaveBeenCalled();
+  });
+
+  test("caller notes are kept only when exactly one contact has the number", async () => {
+    await place();
+    expect(started().callerNotesSnapshot).toBe("likes email");
+    store.startOutboundCall.mockClear();
+    store.countContacts.mockResolvedValue(2);
+    await place();
+    expect(started().callerNotesSnapshot).toBe("");
+    expect(store.countContacts).toHaveBeenCalledWith(ws, to);
+  });
 });

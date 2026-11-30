@@ -104,13 +104,15 @@ async function startOutboundCall({
   agentProfileId,
   brief,
   callerNotesSnapshot,
+  memorySnapshot,
   placedBy,
 }) {
   await pool.query(
     `INSERT INTO receptionist_calls
        (call_sid, workspace_id, provider_connection_id, from_number,
-        agent_profile_id, direction, brief, caller_notes_snapshot, placed_by)
-     VALUES ($1, $2, $3, $4, $5, 'outbound', $6, $7, $8)
+        agent_profile_id, direction, brief, caller_notes_snapshot, memory_snapshot,
+        placed_by)
+     VALUES ($1, $2, $3, $4, $5, 'outbound', $6, $7, $8, $9)
      ON CONFLICT (call_sid) DO NOTHING`,
     [
       callSid,
@@ -120,6 +122,7 @@ async function startOutboundCall({
       agentProfileId || null,
       brief || null,
       callerNotesSnapshot || null,
+      memorySnapshot || null,
       placedBy || null,
     ],
   );
