@@ -74,6 +74,17 @@ function getConfig(env = process.env) {
     // Twilio's list price per ConversationRelay minute, in US dollars. Used
     // only to estimate what a call cost.
     relayRate: decimal(env.RECEPTIONIST_RELAY_RATE, 0.07, 0, 10),
+    // Outbound AI calls. Off by default; while the test list is set, only
+    // those numbers may be called.
+    outboundEnabled: env.OUTBOUND_AI_ENABLED === "true",
+    outboundRingSeconds: integer(env.OUTBOUND_AI_RING_SECONDS, 25, 10, 60),
+    outboundTestCallers: new Set(
+      (env.OUTBOUND_AI_TEST_CALLERS || "")
+        .split(",")
+        .map((number) => number.trim())
+        .filter(Boolean),
+    ),
+    outboundMinuteRate: decimal(env.OUTBOUND_AI_MINUTE_RATE, 0.014, 0, 10),
     alertEmail: text(env.RECEPTIONIST_ALERT_EMAIL),
     smtp: {
       host: text(env.SMTP_HOST),

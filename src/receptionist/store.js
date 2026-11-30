@@ -94,6 +94,102 @@ async function startCall({
   );
 }
 
+// An outbound call is recorded before dialing so the status webhook always
+// finds it. from_number holds the other party's number, as for inbound calls.
+async function startOutboundCall({
+  callSid,
+  workspaceId,
+  connectionId,
+  to,
+  agentProfileId,
+  brief,
+  callerNotesSnapshot,
+  placedBy,
+}) {
+  await pool.query(
+    `INSERT INTO receptionist_calls
+       (call_sid, workspace_id, provider_connection_id, from_number,
+        agent_profile_id, direction, brief, caller_notes_snapshot, placed_by)
+     VALUES ($1, $2, $3, $4, $5, 'outbound', $6, $7, $8)
+     ON CONFLICT (call_sid) DO NOTHING`,
+    [
+      callSid,
+      workspaceId,
+      connectionId || null,
+      to,
+      agentProfileId || null,
+      brief || null,
+      callerNotesSnapshot || null,
+      placedBy || null,
+    ],
+  );
+}
+
+async function getOutboundCall(callSid) {
+  const result = await pool.query(
+    `SELECT * FROM receptionist_calls
+     WHERE call_sid = $1 AND direction = 'outbound'`,
+    [callSid],
+  );
+  return result.rows[0] || null;
+}
+
+async function addOwnerNote(callSid, { text, by, at }) {
+  await pool.query(
+    `UPDATE receptionist_calls
+     SET owner_notes = COALESCE(owner_notes, '[]'::jsonb) || $2::jsonb
+     WHERE call_sid = $1`,
+    [callSid, JSON.stringify([{ text, by, at }])],
+  );
+}
+
+// One AI call to a number at a time: an outbound row still open that started
+// in the last 10 minutes (older open rows are calls that never closed).
+async function hasOpenOutboundCall(workspaceId, to) {
+  const result = await pool.query(
+    `SELECT 1 FROM receptionist_calls
+     WHERE workspace_id = $1 AND from_number = $2 AND direction = 'outbound'
+       AND ended_at IS NULL AND started_at >= now() - interval '10 minutes'
+     LIMIT 1`,
+    [workspaceId, to],
+  );
+  return result.rows.length > 0;
+}
+
+// The workspace's lines that an AI agent answers, with the agent they use.
+async function listAgentNumbers(workspaceId) {
+  const result = await pool.query(
+    `SELECT n.id AS number_id, n.phone_number, n.label, n.agent_profile_id
+     FROM connection_numbers n JOIN provider_connections c ON c.id = n.connection_id
+     WHERE c.workspace_id = $1 AND n.handler = 'ai_agent'
+     ORDER BY n.phone_number`,
+    [workspaceId],
+  );
+  return result.rows;
+}
+
+// Any line of a connection: its credentials are the same for all of them,
+// which is all cancelling a ringing call needs.
+async function numberOfConnection(workspaceId, connectionId) {
+  const result = await pool.query(
+    `SELECT n.id FROM connection_numbers n
+     JOIN provider_connections c ON c.id = n.connection_id
+     WHERE c.workspace_id = $1 AND c.id = $2 ORDER BY n.phone_number LIMIT 1`,
+    [workspaceId, connectionId],
+  );
+  return result.rows[0]?.id || null;
+}
+
+// The saved contact for a number in this workspace, for the agent's notes.
+async function findContact(workspaceId, phone) {
+  const result = await pool.query(
+    `SELECT name, notes FROM phone_contacts
+     WHERE workspace_id = $1 AND phone = $2 LIMIT 1`,
+    [workspaceId, phone],
+  );
+  return result.rows[0] || null;
+}
+
 // Closes a call. Only an open call is updated, so whichever caller gets
 // there first wins and a second attempt changes nothing. A lead also queues
 // revision 1 of its Outreach event (summary pending).
@@ -256,6 +352,13 @@ module.exports = {
   OUTCOMES,
   STATUSES,
   startCall,
+  startOutboundCall,
+  getOutboundCall,
+  addOwnerNote,
+  hasOpenOutboundCall,
+  listAgentNumbers,
+  findContact,
+  numberOfConnection,
   finishCall,
   countAgentCalls,
   listCalls,

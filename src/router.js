@@ -215,6 +215,7 @@ router.use(
     "/reconcile",
     "/leads",
     "/call-assist",
+    "/ai-calls",
   ],
   resolveWorkspace,
 );
@@ -222,6 +223,8 @@ router.use("/contacts", contactsRouter);
 router.use("/settings", workspaceSettings);
 router.use("/leads", require("./receptionist/routes"));
 router.use("/call-assist", require("./callAssist/routes"));
+// Owners only: the router itself applies requireOwner.
+router.use("/ai-calls", require("./outbound/routes"));
 
 router.get("/", (req, res) => res.send("Twilio VoIP API is running!"));
 
