@@ -6,7 +6,14 @@ import jest from "eslint-plugin-jest";
 
 export default [
   {
-    ignores: ["public/**/*.js", "public/twilio.min.js"],
+    ignores: [
+      "public/**/*.js",
+      "public/twilio.min.js",
+      "dist/**",
+      ".superpowers/**",
+    ],
+  },
+  {
     languageOptions: {
       globals: {
         ...globals.browser,

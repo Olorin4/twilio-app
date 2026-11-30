@@ -378,10 +378,65 @@ scratch Postgres on port 55433:
       AGENT_PROFILES_PG_TEST=1 USERS_PG_TEST=1 RINGING_PG_TEST=1 \
       CALL_ASSIST_PG_TEST=1 OUTREACH_INTAKE_PG_TEST=1 npx jest --runInBand
 
+### AI calls
+
+The phone drawer can start a call that an AI agent places and carries out, for
+example Jack calling a person who asked to be called. The owner writes a brief
+(what to cover) and may add caller notes about the person. The agent calls from
+the chosen line, opens after the person's "Hello?" (or after about 3 seconds of
+silence), says who it is, the company and why it is calling, works through the
+brief one item at a time and ends with an outcome. The drawer shows the live
+transcript, and the owner can send a note or end the call. A person's voicemail
+gets a fixed line the app speaks (not model text). Outbound calls send no alert
+email and queue no Outreach event. Only owners can start, steer or end an AI
+call. Calls go only to `+1` numbers, between 8 AM and 9 PM in the person's local
+time. Design: `docs/superpowers/specs/2026-11-30-phase-3a-outbound-ai-calls-design.md`.
+Jack's first instructions for placing calls are drafted in
+`docs/agents/jack-outbound.md`.
+
+Switches (`.env.example` lists them with comments):
+
+| Variable                   | Default | Meaning                                                                              |
+| -------------------------- | ------- | ------------------------------------------------------------------------------------ |
+| `OUTBOUND_AI_ENABLED`      | off     | AI calls can be placed only when this is exactly `true`.                             |
+| `OUTBOUND_AI_RING_SECONDS` | `25`    | How long the phone rings (10 to 60) before the call counts as unanswered.            |
+| `OUTBOUND_AI_TEST_CALLERS` | none    | Comma-separated E.164 allow list. While it is set, only these numbers can be called. |
+| `OUTBOUND_AI_MINUTE_RATE`  | `0.014` | US outbound per-minute list price in dollars, used only to estimate call costs.      |
+
+A profile can place calls only when its "instructions when placing calls" are
+filled in. Inbound callers' notes are shown to the agent only for STIR/SHAKEN
+A-attested callers, so a spoofed number cannot feed text into the prompt.
+
+#### Migration
+
+`npm run migrate:outbound-ai-calls` is additive and safe to rerun. Run it
+against the production database only when the owner says so, at deploy and
+before the new code goes live.
+
+#### Rollout
+
+1. Deploy with `OUTBOUND_AI_ENABLED=true` and `OUTBOUND_AI_TEST_CALLERS` set to
+   the owner's own phone.
+2. Place four test calls to that phone and check the transcript, the brief
+   answers, the voicemail wording and the cost on each:
+   - answered, with a brief;
+   - answered and silent;
+   - sent to voicemail;
+   - left unanswered.
+3. Still open until those calls are made: whether line noise can cut the
+   voicemail line short, and the verdict hold (`VERDICT_HOLD_MS`), which is tuned
+   by ear.
+4. Clear `OUTBOUND_AI_TEST_CALLERS`, then call Francisco Rodriguez. The owner
+   reads every outbound transcript for the first two weeks.
+
+#### Rollback
+
+Set `OUTBOUND_AI_ENABLED=false` and restart. No new AI calls start, and
+inbound calls are unaffected. The migration stays in place; it is additive.
+
 ### Contact timeline and screen pop
 
-`GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most
-50) returns one list for a number, newest first, merging calls, texts, AI agent
+`GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most 50) returns one list for a number, newest first, merging calls, texts, AI agent
 calls and Live Assist sessions. A call session appears only when it used Live
 Assist or has notes or an outcome. It follows the same visibility rules as
 history, so a user sees only what they could already see there.
