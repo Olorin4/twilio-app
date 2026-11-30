@@ -292,3 +292,56 @@ The dispatcher reads this in the minute before calling back, so be specific and 
     expect(client.messages.parse).not.toHaveBeenCalled();
   });
 });
+
+describe("outbound", () => {
+  const { summarySchema } = require("../../src/receptionist/summary");
+  const outParsed = {
+    ...parsed,
+    outcome: "not_interested",
+    brief_answers: [{ question: "Fleet size?", answer: null }],
+  };
+
+  test("outbound schema allows not_interested", () => {
+    expect(
+      summarySchema("receptionist", "outbound").safeParse(outParsed).success,
+    ).toBe(true);
+    expect(summarySchema("receptionist").safeParse(outParsed).success).toBe(
+      false,
+    );
+    expect(
+      summarySchema("receptionist", "outbound").safeParse({
+        ...outParsed,
+        outcome: "voicemail",
+      }).success,
+    ).toBe(false);
+    const without = { ...outParsed };
+    delete without.brief_answers;
+    expect(
+      summarySchema("receptionist", "outbound").safeParse(without).success,
+    ).toBe(false);
+  });
+
+  test("the outbound request carries the brief and its own instructions", async () => {
+    const client = clientReturning({
+      stop_reason: "end_turn",
+      parsed_output: outParsed,
+    });
+    await summarize({
+      client,
+      config,
+      transcript,
+      carrier: null,
+      context,
+      profile: JACK,
+      direction: "outbound",
+      brief: "Ask about fleet size.",
+    });
+    const request = client.messages.parse.mock.calls[0][0];
+    expect(request.system[0].text).toMatch(/placed by Jack/);
+    expect(request.system[0].text).toMatch(/brief_answers/);
+    const user = request.messages[0].content;
+    expect(user).toContain("<brief>\nAsk about fleet size.\n</brief>");
+    expect(user).toContain("Person: I need a dispatcher for my dry van");
+    expect(user).not.toContain("Caller:");
+  });
+});

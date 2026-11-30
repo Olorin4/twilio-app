@@ -12,9 +12,10 @@ const { z } = require("zod");
 const { zodOutputFormat } = require("@anthropic-ai/sdk/helpers/zod");
 const { outcomesFor, callbackPerson } = require("./kinds");
 
-const summarySchema = (kind) =>
-  z.object({
-    outcome: z.enum(outcomesFor(kind)),
+const summarySchema = (kind, direction = "inbound") => {
+  const outbound = direction === "outbound";
+  return z.object({
+    outcome: z.enum(outcomesFor(kind, direction)),
     caller_name: z.string().nullable(),
     company: z.string().nullable(),
     mc_number: z.string().nullable(),
@@ -37,16 +38,24 @@ const summarySchema = (kind) =>
       ),
       next_step: z.string(),
     }),
+    // Each question the brief asks, in order, with what the person said.
+    ...(outbound && {
+      brief_answers: z.array(
+        z.object({ question: z.string(), answer: z.string().nullable() }),
+      ),
+    }),
   });
+};
 
 // The receptionist's card, as it was before agent profiles.
 const LeadSummary = summarySchema("receptionist");
-const SCHEMAS = Object.fromEntries(
-  ["receptionist", "dispatcher", "support"].map((kind) => [
-    kind,
-    summarySchema(kind),
-  ]),
-);
+const KINDS = ["receptionist", "dispatcher", "support"];
+const SCHEMAS = {
+  inbound: Object.fromEntries(KINDS.map((k) => [k, summarySchema(k)])),
+  outbound: Object.fromEntries(
+    KINDS.map((k) => [k, summarySchema(k, "outbound")]),
+  ),
+};
 
 const REQUEST_OPTIONS = { timeout: 40_000, maxRetries: 0 };
 
@@ -99,28 +108,65 @@ The person calling back reads this in the minute before the call, so be specific
 - Every statement about the company's services or products in the script must come from the knowledge document below. If the document does not cover something the caller asked, do not invent an answer: say in the script that the person calling back should answer it.`;
 }
 
-function instructionsFor(profile) {
+// An outbound call: the AI phoned the person, so there is no inbound lead
+// to qualify. The card records what the brief asked and what they answered.
+// voicemail and no_answer are set by the app, never chosen here.
+function outboundSummaryInstructions({
+  kind,
+  personaName: persona,
+  companyName,
+}) {
+  const choices = outcomesFor(kind, "outbound")
+    .map((name) => `"${name}"`)
+    .join(", ");
+  return `You prepare the owner of ${companyName} for their own follow-up call. This call was placed by ${persona}, the company's AI phone assistant, to the person. From the transcript and the company knowledge document, fill in the call card.
+
+The owner reads this in the minute before calling the person, so be specific and brief, and write only what the material supports:
+- Take facts about the person only from the transcript. Use null (or "unknown" for interest) when something was not said. Do not guess a name, company or number. The transcript comes from speech recognition, so names and numbers may be misspelled. There is no FMCSA carrier record for this call: carrier_confirmed is always false.
+- outcome: choose the one that fits how the conversation ended, from ${choices}. "not_interested" for a person who does not want what ${persona} called about.
+- brief_answers: one entry for each question or item the brief asks about, in the order the brief gives them. question is the brief's question in a few words; answer is what the person said, or null when it was not answered or not asked.
+- callback_number: only a number the person gave during the call, in the form +1XXXXXXXXXX. Otherwise null.
+- callback_promise: what ${persona} told the person about when they will hear back, or null if nothing was promised.
+- mc_number, usdot, fleet_size and equipment: only when the person said them; otherwise null.
+- situation: what the person said about their needs, in one or two sentences. questions: what the person asked. unanswered: the questions ${persona} could not answer.
+- summary: three to five short lines on how the call went and what the person wants next.
+- script: the script prepares the owner's own follow-up call, in the owner's first-person voice. The owner is a different person from ${persona} and was not on the call: anything said or promised was said by ${persona}, so write "${persona} said we would be in touch", never "I said". opener greets the person by name if known and refers to the earlier call with ${persona}. points are the one to four things to say or settle. objections pairs each concern the person raised with an answer, or is empty. next_step is the one thing to ask for at the end of the follow-up.
+- Every statement about the company's services or prices in the script must come from the knowledge document below. If it does not cover something, say the owner should answer it personally.`;
+}
+
+function instructionsFor(profile, direction = "inbound") {
+  if (direction === "outbound") return outboundSummaryInstructions(profile);
   return profile.kind === "receptionist"
     ? receptionistInstructions(profile)
     : messageInstructions(profile);
 }
 
-function formatCall({ transcript, carrier, context, profile }) {
+function formatCall({
+  transcript,
+  carrier,
+  context,
+  profile,
+  direction = "inbound",
+  brief = "",
+}) {
+  const outbound = direction === "outbound";
   const persona = profile.personaName;
+  const other = outbound ? "Person" : "Caller";
   const lines = (transcript || [])
-    .map(
-      (turn) => `${turn.role === "caller" ? "Caller" : persona}: ${turn.text}`,
-    )
+    .map((turn) => `${turn.role === "caller" ? other : persona}: ${turn.text}`)
     .join("\n");
   return [
-    `Caller's phone number: ${context?.from || "unknown"}`,
+    `${outbound ? "Person" : "Caller"}'s phone number: ${context?.from || "unknown"}`,
     // A support line has no carrier lookup.
-    ...(profile.kind === "support"
+    ...(profile.kind === "support" || outbound
       ? []
       : [
           `FMCSA carrier record: ${carrier?.found ? JSON.stringify(carrier) : "none found"}`,
         ]),
     "",
+    ...(outbound && brief.trim()
+      ? ["<brief>", brief.trim(), "</brief>", ""]
+      : []),
     "<transcript>",
     lines,
     "</transcript>",
@@ -138,15 +184,18 @@ async function summarize({
   context,
   profile,
   onUsage,
+  direction = "inbound",
+  brief = "",
 }) {
-  if (!profile || !SCHEMAS[profile.kind]) return null;
+  const schema = SCHEMAS[direction]?.[profile?.kind];
+  if (!profile || !schema) return null;
   try {
     const response = await client.messages.parse(
       {
         model: config.summaryModel,
         max_tokens: 16000,
         system: [
-          { type: "text", text: instructionsFor(profile) },
+          { type: "text", text: instructionsFor(profile, direction) },
           {
             type: "text",
             text: `<knowledge_document>\n${profile.knowledge || ""}\n</knowledge_document>`,
@@ -155,10 +204,17 @@ async function summarize({
         messages: [
           {
             role: "user",
-            content: formatCall({ transcript, carrier, context, profile }),
+            content: formatCall({
+              transcript,
+              carrier,
+              context,
+              profile,
+              direction,
+              brief,
+            }),
           },
         ],
-        output_config: { format: zodOutputFormat(SCHEMAS[profile.kind]) },
+        output_config: { format: zodOutputFormat(schema) },
       },
       // The owner's alert waits on this request, so it gets one bounded
       // attempt rather than the SDK's ten-minute timeout and retries.

@@ -580,3 +580,79 @@ describe("calls taken by other kinds of agent", () => {
     });
   });
 });
+
+describe("outbound calls", () => {
+  const outCtx = {
+    ...ctx,
+    direction: "outbound",
+    brief: "Ask if they need a dispatcher. Ask their fleet size.",
+    callerNotes: "",
+    personName: "Mike",
+    personNumber: ctx.from,
+  };
+  const withAnswers = (overrides = {}) =>
+    summary({
+      brief_answers: [
+        { question: "Need a dispatcher?", answer: "Yes" },
+        { question: "Fleet size?", answer: null },
+      ],
+      ...overrides,
+    });
+  const started = new Date("2026-11-30T15:00:00Z");
+  const ended = new Date("2026-11-30T15:10:00Z");
+
+  test("outbound finalize sends no email", async () => {
+    deps.summarize.mockResolvedValue(withAnswers());
+    await finalize(result, outCtx, deps);
+    expect(deps.sendCallEmail).not.toHaveBeenCalled();
+  });
+
+  test("a failed outbound call sends no email either", async () => {
+    await finalize({ ...result, outcome: "failed" }, outCtx, deps);
+    expect(deps.sendCallEmail).not.toHaveBeenCalled();
+  });
+
+  test("outbound summary stores brief answers", async () => {
+    deps.summarize.mockResolvedValue(withAnswers());
+    await finalize(result, outCtx, deps);
+    const passed = deps.summarize.mock.calls[0][0];
+    expect(passed.direction).toBe("outbound");
+    expect(passed.brief).toBe(outCtx.brief);
+    expect(store.updateSummary.mock.calls[0][1].details.briefAnswers).toEqual([
+      { question: "Need a dispatcher?", answer: "Yes" },
+      { question: "Fleet size?", answer: null },
+    ]);
+  });
+
+  test("inbound details carry no brief answers", async () => {
+    await finalize(result, ctx, deps);
+    expect(store.updateSummary.mock.calls[0][1].details).not.toHaveProperty(
+      "briefAnswers",
+    );
+    expect(deps.summarize.mock.calls[0][0].direction).toBeUndefined();
+  });
+
+  test("outbound cost adds the minute rate", async () => {
+    store.finishCall.mockResolvedValue({
+      call_sid: sid,
+      started_at: started,
+      ended_at: ended,
+      outcome: "lead",
+    });
+    deps.summarize.mockResolvedValue(withAnswers());
+    await finalize(result, outCtx, deps);
+    const { relayRate, outboundMinuteRate } = deps.config;
+    expect(store.saveCosts.mock.calls[0][1].relayCost).toBeCloseTo(
+      600 * ((relayRate + outboundMinuteRate) / 60),
+      6,
+    );
+  });
+
+  test("an app-set voicemail outcome is not overwritten by the summary", async () => {
+    deps.summarize.mockResolvedValue(
+      withAnswers({ outcome: "not_interested" }),
+    );
+    await finalize({ ...result, outcome: "voicemail" }, outCtx, deps);
+    expect(store.updateSummary.mock.calls[0][1].outcome).toBe("voicemail");
+  });
+});

@@ -19,6 +19,9 @@ const { publish } = require("../messageEvents");
 const { NO_SUMMARY } = require("./noSummary");
 const { EMAILED_OUTCOMES } = require("./kinds");
 
+// Outcomes the app sets on an outbound call; a summary never replaces them.
+const APP_OUTCOMES = ["voicemail", "no_answer"];
+
 const PROFILE_TIMEOUT_MS = 3000;
 
 // The call's agent profile, or null when it is missing, unreadable, slow, or
@@ -84,6 +87,7 @@ async function finalize(result, context, deps = {}) {
     getProfile = (id) => require("../agentProfiles").getProfile(id),
   } = deps;
   const { callSid, transcript } = result;
+  const outbound = context?.direction === "outbound";
   // The live call's token counts; the summary request adds its own below.
   const usage = (result.usage || []).map((entry) => ({ ...entry }));
   // Stores what the call cost. `closed` is the saved row, whose start and end
@@ -97,7 +101,10 @@ async function finalize(result, context, deps = {}) {
       await store.saveCosts(callSid, {
         usage,
         claudeCost: claudeCost(usage),
-        relayCost: relayCost(seconds, config.relayRate),
+        // An outbound call also pays Twilio's per-minute call charge.
+        relayCost:
+          relayCost(seconds, config.relayRate) +
+          (outbound ? relayCost(seconds, config.outboundMinuteRate) : 0),
       });
     } catch (error) {
       console.error("Receptionist cost save failed:", error.message);
@@ -106,6 +113,8 @@ async function finalize(result, context, deps = {}) {
   // Set once the profile is loaded, below; null when it could not be.
   let profile = null;
   const email = async (row) => {
+    // The owner placed an outbound call and reads its card; no alert.
+    if (outbound) return;
     // Without a profile only the global alert address may be told.
     if (!profile && !config.alertEmail) return;
     try {
@@ -187,6 +196,7 @@ async function finalize(result, context, deps = {}) {
         carrier: result.carrier,
         context,
         profile,
+        ...(outbound && { direction: "outbound", brief: context.brief || "" }),
         onUsage: (message) => addUsage(usage, message),
       });
     } catch (error) {
@@ -202,7 +212,11 @@ async function finalize(result, context, deps = {}) {
       : null;
   const fields = {
     // A session that failed stays failed, whatever the transcript suggests.
-    outcome: failed ? "failed" : summary?.outcome || result.outcome,
+    // Nor does one the app set on an outbound call (voicemail, no answer).
+    outcome:
+      failed || (outbound && APP_OUTCOMES.includes(result.outcome))
+        ? result.outcome
+        : summary?.outcome || result.outcome,
     callerName: summary?.caller_name || null,
     company: summary?.company || confirmed?.legalName || null,
     mcNumber: confirmed?.mc || summary?.mc_number || null,
@@ -224,6 +238,7 @@ async function finalize(result, context, deps = {}) {
             questions: summary?.questions,
             unanswered: summary?.unanswered,
             interest: summary?.interest,
+            ...(outbound && { briefAnswers: summary?.brief_answers }),
           }
         : null,
     summary: summary?.summary || NO_SUMMARY,

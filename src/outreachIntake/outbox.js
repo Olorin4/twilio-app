@@ -12,6 +12,8 @@ const { getConfig, inWorkspace } = require("./config");
 const shouldEnqueue = (row, revision = 1, env = process.env) =>
   Boolean(
     row &&
+      // AI calls placed by the owner are not inbound leads.
+      row.direction !== "outbound" &&
       (row.outcome === "lead" ||
         (row.outcome === "not_a_lead" && revision > 1)) &&
       inWorkspace(row, getConfig(env)),
