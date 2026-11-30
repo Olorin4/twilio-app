@@ -424,8 +424,9 @@ before the new code goes live.
    - sent to voicemail;
    - left unanswered.
 3. Still open until those calls are made: whether line noise can cut the
-   voicemail line short, and the verdict hold (`VERDICT_HOLD_MS`), which is tuned
-   by ear.
+   voicemail line short, and how long the first reply waits for the
+   answering-machine verdict (4 seconds, the `VERDICT_HOLD_MS` constant in
+   `src/receptionist/session.js`, changed in code), which is tuned by ear.
 4. Clear `OUTBOUND_AI_TEST_CALLERS`, then call Francisco Rodriguez. The owner
    reads every outbound transcript for the first two weeks.
 
@@ -436,7 +437,8 @@ inbound calls are unaffected. The migration stays in place; it is additive.
 
 ### Contact timeline and screen pop
 
-`GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most 50) returns one list for a number, newest first, merging calls, texts, AI agent
+`GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most
+50) returns one list for a number, newest first, merging calls, texts, AI agent
 calls and Live Assist sessions. A call session appears only when it used Live
 Assist or has notes or an outcome. It follows the same visibility rules as
 history, so a user sees only what they could already see there.
