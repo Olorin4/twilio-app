@@ -599,6 +599,46 @@ describe("live list and access by line visibility", () => {
     expect(live.events.listenerCount("change")).toBe(before - 1);
   });
 
+  test("a 5 s tick that lands during a change-triggered refresh still reloads the scope", async () => {
+    user = { id: "m", role: "member" };
+    reg(sidOf(911), meta());
+    jest.useFakeTimers({
+      doNotFake: [
+        "setTimeout",
+        "setImmediate",
+        "nextTick",
+        "queueMicrotask",
+        "Date",
+      ],
+    });
+    const controller = new AbortController();
+    try {
+      const res = await fetch(origin + "/ai-calls/live/events", {
+        signal: controller.signal,
+      });
+      const reader = res.body.getReader();
+      const read = async () =>
+        Buffer.from((await reader.read()).value).toString();
+      expect(await read()).toContain(sidOf(911));
+      // A change starts a refresh that waits on the contact lookup.
+      let release;
+      store.findContact.mockImplementationOnce(
+        () => new Promise((resolve) => (release = () => resolve(null))),
+      );
+      live.events.emit("change", sidOf(911));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The member loses the line, then the tick lands mid-refresh.
+      lineScope.mockResolvedValue({ all: false, hidden: [], visible: [] });
+      jest.advanceTimersByTime(5000);
+      release();
+      // The in-flight refresh may write first; the list must end up empty.
+      expect(await read()).toContain("data: []\n\n");
+    } finally {
+      controller.abort();
+      jest.useRealTimers();
+    }
+  });
+
   const inboundRow = (extra = {}) => ({
     call_sid: sid,
     workspace_id: ws,

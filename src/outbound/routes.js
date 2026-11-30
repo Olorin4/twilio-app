@@ -344,62 +344,87 @@ router.get(
   }),
 );
 
+// Server-sent events: sends `initial`, then whatever load() returns each
+// time subscribe's callback fires or the timer ticks, only when it changed,
+// with a heartbeat comment when idle. load(timerTick) returns null to end the
+// stream; a refresh that arrives while one runs is queued, keeping the
+// timerTick flag so a tick is never downgraded.
+function streamSse(res, { initial, load, subscribe, intervalMs }) {
+  let data = initial;
+  res.set({
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-store, no-transform",
+    "X-Accel-Buffering": "no",
+  });
+  res.flushHeaders();
+  let previous;
+  let busy = false;
+  let queued = false;
+  let queuedTick = false;
+  let heartbeat = Date.now();
+  function write() {
+    if (res.writableEnded || res.destroyed) return;
+    const serialized = JSON.stringify(data);
+    if (previous !== serialized) res.write(`data: ${serialized}\n\n`);
+    else if (Date.now() - heartbeat > 15000) {
+      res.write(": heartbeat\n\n");
+      heartbeat = Date.now();
+    }
+    previous = serialized;
+  }
+  write();
+  async function refresh(timerTick) {
+    const tick = timerTick === true;
+    if (res.destroyed || res.writableEnded) return;
+    if (busy) {
+      queued = true;
+      queuedTick ||= tick;
+      return;
+    }
+    busy = true;
+    try {
+      const next = await load(tick);
+      if (next === null) return res.end();
+      data = next;
+      write();
+    } catch {
+      res.end();
+    } finally {
+      busy = false;
+      if (queued) {
+        const again = queuedTick;
+        queued = false;
+        queuedTick = false;
+        void refresh(again);
+      }
+    }
+  }
+  const unsubscribe = subscribe(() => void refresh(false));
+  const timer = setInterval(() => void refresh(true), intervalMs);
+  res.on("close", () => {
+    clearInterval(timer);
+    unsubscribe();
+  });
+}
+
 router.get(
   "/live/events",
   safe(async (req, res) => {
     let scope = await lineScope(req.user, req.workspace.id);
-    let data = await liveList(req, scope);
-    res.set({
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-store, no-transform",
-      "X-Accel-Buffering": "no",
-    });
-    res.flushHeaders();
-    let previous;
-    let busy = false;
-    let queued = false;
-    let heartbeat = Date.now();
-    function write() {
-      if (res.writableEnded || res.destroyed) return;
-      const serialized = JSON.stringify(data);
-      if (previous !== serialized) res.write(`data: ${serialized}\n\n`);
-      else if (Date.now() - heartbeat > 15000) {
-        res.write(": heartbeat\n\n");
-        heartbeat = Date.now();
-      }
-      previous = serialized;
-    }
-    write();
+    const initial = await liveList(req, scope);
     // The scope is read again only on the timer, so a burst of transcript
     // changes costs no queries beyond the contact lookups.
-    async function refresh(reloadScope) {
-      if (res.destroyed || res.writableEnded) return;
-      if (busy) {
-        queued = true;
-        return;
-      }
-      busy = true;
-      try {
-        if (reloadScope === true)
-          scope = await lineScope(req.user, req.workspace.id);
-        data = await liveList(req, scope);
-        write();
-      } catch {
-        res.end();
-      } finally {
-        busy = false;
-        if (queued) {
-          queued = false;
-          void refresh();
-        }
-      }
-    }
-    const onChange = () => void refresh();
-    live.events.on("change", onChange);
-    const timer = setInterval(() => void refresh(true), 5000);
-    res.on("close", () => {
-      clearInterval(timer);
-      live.events.off("change", onChange);
+    streamSse(res, {
+      initial,
+      intervalMs: 5000,
+      subscribe: (onChange) => {
+        live.events.on("change", onChange);
+        return () => live.events.off("change", onChange);
+      },
+      load: async (timerTick) => {
+        if (timerTick) scope = await lineScope(req.user, req.workspace.id);
+        return liveList(req, scope);
+      },
     });
   }),
 );
@@ -418,57 +443,19 @@ router.get(
   "/:callSid/events",
   safe(async (req, res) => {
     const sid = req.params.callSid;
-    let row = await visibleCall(req);
+    const row = await visibleCall(req);
     if (!row) return res.sendStatus(404);
-    let data = await snapshot(req, row);
-    res.set({
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-store, no-transform",
-      "X-Accel-Buffering": "no",
-    });
-    res.flushHeaders();
-    let previous;
-    let busy = false;
-    let queued = false;
-    let heartbeat = Date.now();
-    function write() {
-      if (res.writableEnded || res.destroyed) return;
-      const serialized = JSON.stringify(data);
-      if (previous !== serialized) res.write(`data: ${serialized}\n\n`);
-      else if (Date.now() - heartbeat > 15000) {
-        res.write(": heartbeat\n\n");
-        heartbeat = Date.now();
-      }
-      previous = serialized;
-    }
-    write();
-    async function refresh() {
-      if (res.destroyed || res.writableEnded) return;
-      if (busy) {
-        queued = true;
-        return;
-      }
-      busy = true;
-      try {
-        row = await visibleCall(req);
-        if (!row) return res.end();
-        data = await snapshot(req, row);
-        write();
-      } catch {
-        res.end();
-      } finally {
-        busy = false;
-        if (queued) {
-          queued = false;
-          void refresh();
-        }
-      }
-    }
-    live.events.on(sid, refresh);
-    const timer = setInterval(refresh, 1000);
-    res.on("close", () => {
-      clearInterval(timer);
-      live.events.off(sid, refresh);
+    streamSse(res, {
+      initial: await snapshot(req, row),
+      intervalMs: 1000,
+      subscribe: (onChange) => {
+        live.events.on(sid, onChange);
+        return () => live.events.off(sid, onChange);
+      },
+      load: async () => {
+        const current = await visibleCall(req);
+        return current ? snapshot(req, current) : null;
+      },
     });
   }),
 );
