@@ -204,12 +204,10 @@ function attach(httpServer, deps = {}) {
                 );
             }
           : undefined,
-        // The owner's live view of a call the agent placed.
-        onTranscript: outbound
-          ? (entries) => live.publishTranscript(sid, entries)
-          : undefined,
+        // The live view of every AI call, in either direction.
+        onTranscript: (entries) => live.publishTranscript(sid, entries),
         onFinished: (result) => {
-          if (outbound) live.unregister(sid);
+          live.unregister(sid);
           Promise.resolve()
             .then(() => finalize(result, context, { client: activeClient }))
             .catch((error) =>
@@ -231,8 +229,16 @@ function attach(httpServer, deps = {}) {
             );
         },
       });
-      // Lets the owner steer or end it, and the amd webhook reach it.
-      if (outbound) live.register(sid, session);
+      // Lets the owner steer or end it, and the amd webhook reach it, and
+      // puts the call on the Live now list.
+      live.register(sid, session, {
+        workspaceId: context.workspaceId,
+        direction,
+        personaName: profile.personaName,
+        line: context.lineNumber,
+        other: outbound ? context.personNumber : context.from,
+        startedAt: new Date().toISOString(),
+      });
       return session;
     }
 

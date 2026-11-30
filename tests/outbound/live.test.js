@@ -22,6 +22,48 @@ describe("outbound live registry", () => {
     live.events.off("CA1", listener);
   });
 
+  test("list returns registered calls of the workspace only, newest first", () => {
+    const meta = (workspaceId, startedAt) => ({
+      workspaceId,
+      direction: "inbound",
+      personaName: "Jack",
+      line: "+15550000001",
+      other: "+15551230009",
+      startedAt,
+    });
+    live.register("CA1", {}, meta("W", "2026-11-30T10:00:00.000Z"));
+    live.register("CA2", {}, meta("W", "2026-11-30T10:05:00.000Z"));
+    live.register("CA3", {}, meta("X", "2026-11-30T10:10:00.000Z"));
+    const calls = live.list("W");
+    expect(calls.map((c) => c.callSid)).toEqual(["CA2", "CA1"]);
+    expect(calls[0]).toMatchObject({
+      direction: "inbound",
+      line: "+15550000001",
+      other: "+15551230009",
+      personaName: "Jack",
+    });
+    live.unregister("CA2");
+    live.unregister("CA3");
+  });
+
+  test("unregister removes a call from list", () => {
+    live.register(
+      "CA1",
+      {},
+      { workspaceId: "W", startedAt: "2026-11-30T10:00:00.000Z" },
+    );
+    expect(live.list("W")).toHaveLength(1);
+    live.unregister("CA1");
+    expect(live.list("W")).toEqual([]);
+  });
+
+  test("register without meta stays out of list but get() works", () => {
+    const controls = {};
+    live.register("CA1", controls);
+    expect(live.get("CA1")).toBe(controls);
+    expect(live.list(undefined)).toEqual([]);
+  });
+
   test("events also emit the callSid on a shared channel", () => {
     const listener = jest.fn();
     live.events.on("change", listener);

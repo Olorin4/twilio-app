@@ -134,13 +134,19 @@ async function agentTwiml({ body, provider, connection }) {
       from:
         typeof body.From === "string" && body.From ? body.From : "anonymous",
       agentProfileId: profile.id,
+      // The number that was called, for the Live now list.
+      lineNumber: body.To,
     };
     // Read beside the row insert, so it adds at most its own short timeout.
     const [, callerNotes] = await Promise.all([
       // Saved on the row so memory uses this call only when the caller ID
       // was fully verified; the token context stays as it was.
       store.startCall({
-        ...context,
+        callSid: context.callSid,
+        workspaceId: context.workspaceId,
+        connectionId: context.connectionId,
+        from: context.from,
+        agentProfileId: context.agentProfileId,
         callerVerified: body.StirVerstat === VERIFIED_CALLER,
       }),
       callerNotesFor(profile.workspaceId, body),

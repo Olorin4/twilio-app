@@ -18,6 +18,7 @@ const SEEN_KEEP_MS = 10 * 60_000;
 const REGISTERED_SEEN_MS = 2 * 60 * 60_000;
 
 const controlsBySid = new Map();
+const metaBySid = new Map(); // callSid -> what the Live now list shows
 const transcripts = new Map(); // callSid -> { entries, expiry }
 const seen = new Map(); // callSid -> expiry timer
 
@@ -38,8 +39,11 @@ function markSeen(callSid, ms) {
   seen.set(callSid, timer);
 }
 
-function register(callSid, controls) {
+// meta (workspaceId, direction, personaName, line, other, startedAt) is what
+// list() returns; a call registered without it still steers but is not listed.
+function register(callSid, controls, meta) {
   controlsBySid.set(callSid, controls);
+  if (meta) metaBySid.set(callSid, meta);
   markSeen(callSid, REGISTERED_SEEN_MS);
   // A transcript published before registering must outlive its pending expiry.
   const record = transcripts.get(callSid);
@@ -52,6 +56,14 @@ function register(callSid, controls) {
 
 function get(callSid) {
   return controlsBySid.get(callSid);
+}
+
+// The registered calls of one workspace, newest first.
+function list(workspaceId) {
+  return [...metaBySid]
+    .filter(([, meta]) => meta.workspaceId === workspaceId)
+    .map(([callSid, meta]) => ({ callSid, ...meta }))
+    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
 }
 
 function wasSeen(callSid) {
@@ -86,6 +98,7 @@ function unregister(callSid) {
   if (controlsBySid.has(callSid) || seen.has(callSid))
     markSeen(callSid, SEEN_KEEP_MS);
   controlsBySid.delete(callSid);
+  metaBySid.delete(callSid);
   const record = transcripts.get(callSid);
   if (record) scheduleTranscriptExpiry(callSid, record);
   notify(callSid);
@@ -95,6 +108,7 @@ module.exports = {
   events,
   register,
   get,
+  list,
   unregister,
   wasSeen,
   publishTranscript,

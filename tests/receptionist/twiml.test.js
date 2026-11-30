@@ -259,6 +259,7 @@ describe("agentTwiml", () => {
       connectionId: null,
       from: "+15551230009",
       agentProfileId: jackId,
+      lineNumber: "+15550000001",
     });
     expect(xml).toContain(`welcomeGreeting="${JACK.greeting}"`);
   });
@@ -291,7 +292,10 @@ describe("agentTwiml", () => {
       callerVerified: false,
     });
     const token = /name="token" value="([^"]+)"/.exec(xml)[1];
-    expect(tokens.consume(token, sid)).toEqual(context);
+    expect(tokens.consume(token, sid)).toEqual({
+      ...context,
+      lineNumber: body.To,
+    });
     expect(context.workspaceId).not.toBe(ws);
     expect(xml).toContain(`welcomeGreeting="${support.greeting}"`);
   });
@@ -454,6 +458,7 @@ describe("agentTwiml", () => {
       connectionId: null,
       from: body.From,
       agentProfileId: jackId,
+      lineNumber: body.To,
       stirVerstat: "TN-Validation-Passed-A",
     });
     // The call row is opened exactly as before.

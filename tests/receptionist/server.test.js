@@ -20,6 +20,7 @@ const context = {
   connectionId: null,
   from: "+15551230009",
   agentProfileId: "00000000-0000-4000-8000-0000000000a1",
+  lineNumber: "+18176235160",
 };
 const profile = {
   ...JACK,
@@ -512,6 +513,14 @@ describe("outbound calls", () => {
     );
     expect(live.get(sid)).toBe(session);
     expect(live.wasSeen(sid)).toBe(true);
+    expect(live.list(context.workspaceId)).toEqual([
+      expect.objectContaining({
+        direction: "outbound",
+        line: outboundContext.lineNumber,
+        other: outboundContext.personNumber,
+        personaName: profile.personaName,
+      }),
+    ]);
 
     // The live view gets the transcript as it grows.
     session.options.onTranscript([{ role: "agent", text: "Hi Francisco." }]);
@@ -532,18 +541,48 @@ describe("outbound calls", () => {
     ws.close();
   });
 
-  test("an inbound session runs inbound and is never registered", async () => {
+  test("an inbound session registers with its metadata and unregisters when finished", async () => {
     await listen();
     const ws = connect();
     await opened(ws);
     ws.send(JSON.stringify(setup));
     await until(() => sessions.length === 1);
     expect(sessions[0].options.direction).toBe("inbound");
-    expect(sessions[0].options.onTranscript).toBeUndefined();
     expect(deps.createAgent).toHaveBeenCalledWith(
       expect.objectContaining({ direction: "inbound" }),
     );
+    expect(live.get(sid)).toBe(sessions[0]);
+    expect(live.list(context.workspaceId)).toEqual([
+      {
+        callSid: sid,
+        workspaceId: context.workspaceId,
+        direction: "inbound",
+        personaName: profile.personaName,
+        line: context.lineNumber,
+        other: context.from,
+        startedAt: expect.any(String),
+      },
+    ]);
+    sessions[0].options.onFinished({
+      callSid: sid,
+      outcome: "answered",
+      transcript: [],
+    });
     expect(live.get(sid)).toBeUndefined();
+    expect(live.list(context.workspaceId)).toEqual([]);
+    ws.close();
+  });
+
+  test("an inbound session publishes its transcript", async () => {
+    await listen();
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    await until(() => sessions.length === 1);
+    sessions[0].options.onTranscript([{ role: "caller", text: "Hello." }]);
+    expect(live.readTranscript(sid)).toEqual([
+      { role: "caller", text: "Hello." },
+    ]);
     ws.close();
   });
 
