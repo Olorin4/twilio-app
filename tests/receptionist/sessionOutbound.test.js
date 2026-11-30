@@ -607,32 +607,6 @@ test("an onTranscript that throws does not break the call", async () => {
   expect(sent.at(-1)).toEqual({ type: "text", token: "", last: true });
 });
 
-test("inbound sessions ignore the outbound controls", async () => {
-  sent = [];
-  onFinished = jest.fn();
-  agent = {
-    prewarm: jest.fn().mockResolvedValue(),
-    runTurn: jest.fn(reply("Sure.")),
-  };
-  const s = createSession({
-    send: (message) => sent.push(message),
-    agent,
-    config,
-    context: { callSid: sid, from: "+15551230009" },
-    profile: JACK,
-    onFinished,
-  });
-  s.handle({ type: "setup", callSid: sid });
-  s.machineVerdict("fax");
-  s.ownerNote("hello");
-  s.endByOwner();
-  await flush();
-  expect(sent).toEqual([]);
-  expect(onFinished).not.toHaveBeenCalled();
-  await s.handle(prompt("hi"));
-  expect(lastUser(0).content).toBe("hi");
-});
-
 test("an inbound caller cannot forge app tags either", async () => {
   sent = [];
   onFinished = jest.fn();

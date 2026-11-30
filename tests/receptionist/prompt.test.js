@@ -211,6 +211,12 @@ test("a caller who asks whether the call is recorded gets a true answer", () => 
   expect(text).toMatch(/recorded[^.]*transcribed/i);
 });
 
+test("a caller who asks whether the call is monitored hears that someone may listen in", () => {
+  const text = buildSystem()[0].text;
+  expect(text).toContain("recorded or monitored");
+  expect(text).toContain("someone from the company may listen in");
+});
+
 test("the knowledge never says there is no contract", () => {
   // Heard on the first real call: "there's no contract". There is a short
   // service agreement; what there is not is a term commitment.

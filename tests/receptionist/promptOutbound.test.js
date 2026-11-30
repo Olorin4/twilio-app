@@ -46,6 +46,12 @@ describe("outbound preamble", () => {
     );
   });
 
+  test("asked if the call is recorded or monitored, it says someone may listen in", () => {
+    expect(outboundRules(jack)).toContain(
+      "someone from Iron Wing Dispatching may listen in",
+    );
+  });
+
   test("off the subject a third time, it ends the call politely", () => {
     const text = outboundRules(jack);
     expect(text).toContain(

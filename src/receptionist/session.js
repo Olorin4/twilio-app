@@ -717,12 +717,12 @@ function createSession({
     });
   }
 
-  // A note the owner typed during an outbound call, kept as typed. It goes
-  // to the model with the next turn; an agent waiting in silence takes a
-  // turn for it now. A note that arrives mid-turn rides on the person's
+  // A note the owner typed during a call, inbound or outbound, kept as
+  // typed. It goes to the model with the next turn; an agent waiting in
+  // silence takes a turn for it now. A note that arrives mid-turn rides on the person's
   // next words, or on a turn of its own if they stay silent (onSilence).
   function ownerNote(text) {
-    if (!outbound || finished) return queue;
+    if (finished) return queue;
     pendingNotes.push(`<owner_note>\n${text}\n</owner_note>`);
     if (!history || !opened || current || pendingEnd || finalEnd) return queue;
     return enqueue(() => {
@@ -733,9 +733,9 @@ function createSession({
     });
   }
 
-  // The owner's End call on a connected outbound call.
+  // The owner's End call on a connected call, inbound or outbound.
   function endByOwner() {
-    if (!outbound || finished || finalEnd) return queue;
+    if (finished || finalEnd) return queue;
     finalEnd = true;
     if (!history) {
       endNow("abandoned");
