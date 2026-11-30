@@ -477,3 +477,87 @@ describe("validateSignature", () => {
     );
   });
 });
+
+describe("outbound calls", () => {
+  const live = require("../../src/outbound/live");
+  const outboundContext = {
+    ...context,
+    direction: "outbound",
+    personName: "Francisco",
+    personNumber: context.from,
+    personZone: "America/Chicago",
+    lineLabel: "Main",
+    lineNumber: "+15550000001",
+    callerNotes: "",
+    brief: "Ask about Dallas.",
+  };
+  const outboundTokens = () => ({
+    consume: jest.fn((token, callSid) =>
+      token === "good" && callSid === sid ? outboundContext : null,
+    ),
+  });
+  afterEach(() => live.unregister(sid));
+
+  test("server starts an outbound session with direction outbound and registers it", async () => {
+    await listen({ tokens: outboundTokens() });
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    await until(() => sessions.length === 1);
+    const session = sessions[0];
+    expect(session.options.direction).toBe("outbound");
+    expect(session.options.context).toEqual(outboundContext);
+    expect(deps.createAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: "outbound", profile }),
+    );
+    expect(live.get(sid)).toBe(session);
+    expect(live.wasSeen(sid)).toBe(true);
+
+    // The live view gets the transcript as it grows.
+    session.options.onTranscript([{ role: "agent", text: "Hi Francisco." }]);
+    expect(live.readTranscript(sid)).toEqual([
+      { role: "agent", text: "Hi Francisco." },
+    ]);
+
+    // Finishing takes it off the live registry and hands it to finalize.
+    const result = { callSid: sid, outcome: "voicemail", transcript: [] };
+    session.options.onFinished(result);
+    expect(live.get(sid)).toBeUndefined();
+    await until(() => deps.finalize.mock.calls.length === 1);
+    expect(deps.finalize).toHaveBeenCalledWith(
+      result,
+      outboundContext,
+      expect.anything(),
+    );
+    ws.close();
+  });
+
+  test("an inbound session runs inbound and is never registered", async () => {
+    await listen();
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    await until(() => sessions.length === 1);
+    expect(sessions[0].options.direction).toBe("inbound");
+    expect(sessions[0].options.onTranscript).toBeUndefined();
+    expect(deps.createAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ direction: "inbound" }),
+    );
+    expect(live.get(sid)).toBeUndefined();
+    ws.close();
+  });
+
+  test("an outbound call whose profile is gone keeps its row for the status webhook", async () => {
+    await listen({
+      tokens: outboundTokens(),
+      getProfile: jest.fn().mockResolvedValue(null),
+    });
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    expect(await closedWith(ws)).toBe(1011);
+    // The row records what was placed; Twilio's completed status closes it
+    // as failed because no session ran.
+    expect(deps.discardCall).not.toHaveBeenCalled();
+  });
+});

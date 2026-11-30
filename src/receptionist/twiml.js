@@ -6,6 +6,7 @@ const {
 } = require("twilio");
 const { getConfig, sayOptions } = require("./config");
 const { decideRoute, resolveProfile } = require("./routing");
+const { callableNumber } = require("./phone");
 const store = require("./store");
 const tokens = require("./tokens");
 const { IRON_WING_WORKSPACE_ID } = require("../workspaceContext");
@@ -16,8 +17,16 @@ const callSidPattern = /^CA[0-9a-f]{32}$/i;
 const DECISION_DEADLINE_MS = 2000;
 
 // `profile` is the agent answering: its greeting is the welcome message and
-// its voice, when set, replaces the configured one.
-function relayTwiml({ token, connectionId, config, baseUrl, profile }) {
+// its voice, when set, replaces the configured one. A call the agent places
+// passes no greeting: the person speaks first, so the relay says nothing.
+function relayTwiml({
+  token,
+  connectionId,
+  config,
+  baseUrl,
+  profile,
+  greeting = profile.greeting,
+}) {
   const base = baseUrl.replace(/\/$/, "");
   const prefix = connectionId ? `/webhooks/${connectionId}` : "";
   const response = new VoiceResponse();
@@ -25,10 +34,15 @@ function relayTwiml({ token, connectionId, config, baseUrl, profile }) {
     .connect({ action: `${base}${prefix}/receptionist/ended` })
     .conversationRelay({
       url: `${base.replace(/^http/i, "ws")}${prefix}/receptionist/ws`,
-      welcomeGreeting: profile.greeting,
-      // The greeting carries the AI and transcription notice, so the caller
-      // cannot talk over it.
-      welcomeGreetingInterruptible: "none",
+      // Attribute order is kept so inbound TwiML stays byte-identical.
+      ...(greeting
+        ? {
+            welcomeGreeting: greeting,
+            // The greeting carries the AI and transcription notice, so the
+            // caller cannot talk over it.
+            welcomeGreetingInterruptible: "none",
+          }
+        : {}),
       ttsProvider: "ElevenLabs",
       voice: profile.voice || config.voice,
       language: "en-US",
@@ -42,6 +56,18 @@ function relayTwiml({ token, connectionId, config, baseUrl, profile }) {
   // WebSocket setup message, never in the URL.
   relay.parameter({ name: "token", value: token });
   return response.toString();
+}
+
+// The saved contact's notes for the agent (spec section 2), or "" for an
+// unknown caller. Never throws: notes are not worth failing a call over.
+async function callerNotesFor(workspaceId, from) {
+  if (!callableNumber(from)) return "";
+  try {
+    return (await store.findContact(workspaceId, from))?.notes || "";
+  } catch (error) {
+    console.error("Receptionist caller notes unavailable:", error.message);
+    return "";
+  }
 }
 
 // TwiML handing this call to the agent, or null when the call should follow
@@ -61,6 +87,13 @@ async function agentTwiml({ body, provider, connection }) {
 
   let expired = false;
   let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      console.error("Receptionist routing timed out; using the usual path.");
+      resolve(null);
+    }, DECISION_DEADLINE_MS);
+  });
   // The profile lookup runs inside the deadline too: a slow or failing read
   // sends the call down today's path.
   const decide = (async () => {
@@ -82,7 +115,15 @@ async function agentTwiml({ body, provider, connection }) {
         typeof body.From === "string" && body.From ? body.From : "anonymous",
       agentProfileId: profile.id,
     };
-    await store.startCall(context);
+    // Read beside the row insert so it adds no wait, and bounded by the
+    // deadline so a slow read cannot hold the row open.
+    const [, callerNotes] = await Promise.all([
+      store.startCall(context),
+      Promise.race([
+        callerNotesFor(profile.workspaceId, body.From),
+        deadline.then(() => ""),
+      ]),
+    ]);
     if (expired) {
       // The call has already gone down today's path; do not leave a record
       // of an agent call that never happened.
@@ -90,7 +131,9 @@ async function agentTwiml({ body, provider, connection }) {
       return null;
     }
     return relayTwiml({
-      token: tokens.mint(context),
+      // Only a saved contact's notes are carried; the session reads a
+      // missing value as no notes.
+      token: tokens.mint(callerNotes ? { ...context, callerNotes } : context),
       connectionId: context.connectionId,
       config,
       baseUrl,
@@ -99,13 +142,6 @@ async function agentTwiml({ body, provider, connection }) {
   })().catch((error) => {
     console.error("Receptionist routing failed:", error.message);
     return null;
-  });
-  const deadline = new Promise((resolve) => {
-    timer = setTimeout(() => {
-      expired = true;
-      console.error("Receptionist routing timed out; using the usual path.");
-      resolve(null);
-    }, DECISION_DEADLINE_MS);
   });
   try {
     return await Promise.race([decide, deadline]);

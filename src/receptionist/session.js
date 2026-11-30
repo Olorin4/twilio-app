@@ -505,6 +505,8 @@ function createSession({
       now: at,
       kind,
       offerEnrollmentOpen: ironWingOffer ? enrollmentOpen(at) : undefined,
+      // A saved contact's notes; agentTwiml carries none for anyone else.
+      callerNotes: context.callerNotes || "",
     });
   }
 

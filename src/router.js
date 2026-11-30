@@ -34,6 +34,7 @@ const {
 } = require("./workspaceContext");
 const { authenticateConnectionWebhook } = require("./connectionWebhooks");
 const receptionist = require("./receptionist/twiml");
+const outboundWebhooks = require("./outbound/webhooks");
 const callAssist = require("./callAssist/store");
 const bindCallIntent = (body, provider) =>
   callAssist
@@ -199,6 +200,22 @@ router.post(
   receptionist.endedHandler,
 );
 router.post("/receptionist/ended", validateWebhook, receptionist.endedHandler);
+// Calls the AI agent places. Connection-scoped only: there is no legacy path.
+router.post(
+  "/webhooks/:connectionId/receptionist/outbound/answer",
+  authenticateConnectionWebhook,
+  outboundWebhooks.outboundAnswer,
+);
+router.post(
+  "/webhooks/:connectionId/receptionist/outbound/amd",
+  authenticateConnectionWebhook,
+  outboundWebhooks.outboundAmd,
+);
+router.post(
+  "/webhooks/:connectionId/receptionist/outbound/status",
+  authenticateConnectionWebhook,
+  outboundWebhooks.outboundStatus,
+);
 
 router.use(
   [

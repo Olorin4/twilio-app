@@ -134,6 +134,16 @@ async function getOutboundCall(callSid) {
   return result.rows[0] || null;
 }
 
+// Twilio's answering-machine verdict for a call the agent placed. Written
+// whenever it arrives, open or closed, since it can land after the session.
+async function setAnsweredBy(callSid, answeredBy) {
+  await pool.query(
+    `UPDATE receptionist_calls SET answered_by = $2
+     WHERE call_sid = $1 AND direction = 'outbound'`,
+    [callSid, answeredBy],
+  );
+}
+
 async function addOwnerNote(callSid, { text, by, at }) {
   await pool.query(
     `UPDATE receptionist_calls
@@ -354,6 +364,7 @@ module.exports = {
   startCall,
   startOutboundCall,
   getOutboundCall,
+  setAnsweredBy,
   addOwnerNote,
   hasOpenOutboundCall,
   listAgentNumbers,

@@ -55,6 +55,7 @@ function attach(httpServer, deps = {}) {
     finalize = (...args) => require("./finalize").finalize(...args),
     discardCall = (callSid) => require("./store").discardCall(callSid),
     getProfile = (id) => require("../agentProfiles").getProfile(id),
+    live = require("../outbound/live"),
     setupTimeoutMs = 5000,
     profileTimeoutMs = 3000,
   } = deps;
@@ -116,15 +117,23 @@ function attach(httpServer, deps = {}) {
     // own fallback line.
     function startSession(context, profile) {
       const config = getConfig();
+      const direction = context.direction || "inbound";
+      const outbound = direction === "outbound";
+      const sid = context.callSid;
       let agent = failingAgent;
       let activeClient = null;
       try {
         activeClient = getClient();
-        agent = createAgent({ client: activeClient, config, profile });
+        agent = createAgent({
+          client: activeClient,
+          config,
+          profile,
+          direction,
+        });
       } catch (error) {
         console.error("Receptionist agent unavailable:", error.message);
       }
-      return createSession({
+      const session = createSession({
         send: (payload) => {
           if (ws.readyState === WebSocket.OPEN)
             ws.send(JSON.stringify(payload));
@@ -134,7 +143,13 @@ function attach(httpServer, deps = {}) {
         config,
         context,
         profile,
+        direction,
+        // The owner's live view of a call the agent placed.
+        onTranscript: outbound
+          ? (entries) => live.publishTranscript(sid, entries)
+          : undefined,
         onFinished: (result) => {
+          if (outbound) live.unregister(sid);
           Promise.resolve()
             .then(() => finalize(result, context, { client: activeClient }))
             .catch((error) =>
@@ -142,11 +157,17 @@ function attach(httpServer, deps = {}) {
             );
         },
       });
+      // Lets the owner steer or end it, and the amd webhook reach it.
+      if (outbound) live.register(sid, session);
+      return session;
     }
 
     // Routing already opened a call row; with no session it would sit there
     // and show as a phantom failed lead. Never blocks or breaks the close.
+    // A call the agent placed keeps its row, which records what was dialed:
+    // Twilio's completed status closes it as failed, since no session ran.
     function discardOpenCall(context) {
+      if (context.direction === "outbound") return;
       Promise.resolve()
         .then(() => discardCall(context.callSid))
         .catch((error) =>

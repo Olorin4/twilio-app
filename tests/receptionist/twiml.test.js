@@ -6,6 +6,8 @@ jest.mock("../../src/db", () => ({ query: jest.fn() }));
 jest.mock("../../src/receptionist/store", () => ({
   startCall: jest.fn(),
   finishCall: jest.fn(),
+  findContact: jest.fn(),
+  discardCall: jest.fn(),
 }));
 jest.mock("../../src/receptionist/routing", () => ({
   decideRoute: jest.fn(),
@@ -159,6 +161,46 @@ describe("relayTwiml", () => {
       `action="https://example.test/webhooks/${id}/receptionist/ended"`,
     );
   });
+
+  test("twiml inbound output unchanged", () => {
+    // Byte for byte what inbound calls received before outbound calls existed.
+    const xml = relayTwiml({
+      token: "tok",
+      connectionId: id,
+      config: getConfig({}),
+      baseUrl: "https://example.test",
+      profile: jack,
+    });
+    expect(xml).toBe(
+      '<?xml version="1.0" encoding="UTF-8"?><Response>' +
+        `<Connect action="https://example.test/webhooks/${id}/receptionist/ended">` +
+        `<ConversationRelay url="wss://example.test/webhooks/${id}/receptionist/ws"` +
+        ` welcomeGreeting="${JACK.greeting}" welcomeGreetingInterruptible="none"` +
+        ' ttsProvider="ElevenLabs" voice="7EzWGsX10sAS4c9m9cPf" language="en-US"' +
+        ' dtmfDetection="true" interruptible="any" partialPrompts="true">' +
+        '<Parameter name="token" value="tok"/></ConversationRelay></Connect></Response>',
+    );
+  });
+
+  test("without a greeting the relay says nothing first", () => {
+    const relay = (greeting) =>
+      relayTwiml({
+        token: "tok",
+        connectionId: id,
+        config: getConfig({}),
+        baseUrl: "https://example.test",
+        profile: jack,
+        greeting,
+      });
+    for (const greeting of [null, ""]) {
+      const xml = relay(greeting);
+      expect(xml).not.toContain("welcomeGreeting");
+      expect(xml).toContain('interruptible="any"');
+      expect(xml).toContain('<Parameter name="token" value="tok"/>');
+    }
+    // Left undefined, it is the profile's greeting, as before.
+    expect(relay(undefined)).toContain(`welcomeGreeting="${JACK.greeting}"`);
+  });
 });
 
 describe("tokens", () => {
@@ -244,6 +286,90 @@ describe("agentTwiml", () => {
     expect(tokens.consume(token, sid)).toEqual(context);
     expect(context.workspaceId).not.toBe(ws);
     expect(xml).toContain(`welcomeGreeting="${support.greeting}"`);
+  });
+
+  test("an inbound call from a saved contact gets their notes in the call context", async () => {
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    resolveProfile.mockResolvedValueOnce(support);
+    store.findContact.mockResolvedValueOnce({
+      name: "Francisco",
+      notes: "Runs two reefers out of Laredo.",
+    });
+    const xml = await agentTwiml({
+      body,
+      provider: { id, workspaceId: kelevo, phoneNumber: body.To },
+      connection: { id, workspaceId: kelevo },
+    });
+    expect(store.findContact).toHaveBeenCalledWith(kelevo, body.From);
+    // The call row is opened exactly as before.
+    expect(store.startCall).toHaveBeenCalledWith({
+      callSid: sid,
+      workspaceId: kelevo,
+      connectionId: id,
+      from: body.From,
+      agentProfileId: supportId,
+    });
+    const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    const context = tokens.consume(token, sid);
+    expect(context.callerNotes).toBe("Runs two reefers out of Laredo.");
+
+    // The session puts them in the first user message.
+    const { createSession } = require("../../src/receptionist/session");
+    const agent = {
+      prewarm: jest.fn().mockResolvedValue(),
+      runTurn: jest.fn(async (history) => ({
+        history,
+        spoken: "",
+        end: null,
+        carrier: null,
+        failed: false,
+      })),
+    };
+    const session = createSession({
+      send: () => {},
+      close: () => {},
+      agent,
+      config: getConfig({}),
+      context,
+      profile: support,
+      onFinished: () => {},
+    });
+    session.handle({ type: "setup", callSid: sid });
+    await session.handle({ type: "prompt", voicePrompt: "hi", last: true });
+    const first = agent.runTurn.mock.calls[0][0][0].content;
+    expect(first).toMatch(/^<call_context>/);
+    expect(first).toContain(
+      "<caller_notes>\nRuns two reefers out of Laredo.\n</caller_notes>",
+    );
+    session.closed();
+  });
+
+  test("a missing, failing or slow notes lookup never costs the caller the agent", async () => {
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    for (const arrange of [
+      () => store.findContact.mockResolvedValueOnce(null),
+      () => store.findContact.mockResolvedValueOnce({ name: "X", notes: null }),
+      () => store.findContact.mockRejectedValueOnce(new Error("db down")),
+    ]) {
+      arrange();
+      const xml = await agentTwiml({ body });
+      const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+      expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
+    }
+    // A blocked caller ID is not looked up.
+    store.findContact.mockClear();
+    expect(await agentTwiml({ body: { ...body, From: undefined } })).toContain(
+      "<ConversationRelay",
+    );
+    expect(store.findContact).not.toHaveBeenCalled();
+    // A lookup that hangs is bounded by the routing deadline: today's path.
+    jest.useFakeTimers();
+    store.findContact.mockReturnValueOnce(new Promise(() => {}));
+    const pending = agentTwiml({ body });
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(await pending).toBeNull();
+    // The opened row is removed rather than left as a phantom call.
+    expect(store.discardCall).toHaveBeenCalledWith(sid);
   });
 
   test("a call with no profile is routed with none and gets null", async () => {

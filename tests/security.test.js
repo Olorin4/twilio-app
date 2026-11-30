@@ -220,6 +220,62 @@ test("webhook paths still skip login", () => {
     expect(isTwilioWebhook({ method, path })).toBe(false);
 });
 
+test("outbound webhook paths skip the login but require a signature", () => {
+  const prefix = "/webhooks/00000000-0000-4000-8000-000000000001";
+  const paths = ["answer", "amd", "status"].map(
+    (name) => `${prefix}/receptionist/outbound/${name}`,
+  );
+  for (const path of paths)
+    expect(isTwilioWebhook({ method: "POST", path })).toBe(true);
+  for (const [method, path] of [
+    ["GET", paths[0]],
+    ["POST", `${prefix}/receptionist/outbound/other`],
+    ["POST", "/receptionist/outbound/answer"],
+    ["POST", "/webhooks/not-a-uuid/receptionist/outbound/answer"],
+  ])
+    expect(isTwilioWebhook({ method, path })).toBe(false);
+
+  // Skipping the login is safe only because each route checks the
+  // connection's Twilio signature before its handler runs.
+  const saved = { ...process.env };
+  const log = jest.spyOn(console, "log").mockImplementation(() => {});
+  // token.js needs these at load; synthetic values, never a local .env.
+  Object.assign(process.env, {
+    TWILIO_ACCOUNT_SID: "AC" + "0".repeat(32),
+    TWILIO_TWIML_APP_SID: "AP" + "0".repeat(32),
+    TWILIO_API_KEY: "SK" + "0".repeat(32),
+    TWILIO_API_SECRET: "test-api-secret",
+    TWILIO_CALLER_ID: "+15550002222",
+  });
+  try {
+    jest.isolateModules(() => {
+      // Never a pool aimed at a real database.
+      jest.doMock("../src/db", () => ({
+        query: jest.fn(),
+        connect: jest.fn(),
+      }));
+      const router = require("../src/router");
+      const {
+        authenticateConnectionWebhook,
+      } = require("../src/connectionWebhooks");
+      for (const name of ["answer", "amd", "status"]) {
+        const layer = router.stack.find(
+          (l) =>
+            l.route?.path ===
+              `/webhooks/:connectionId/receptionist/outbound/${name}` &&
+            l.route.methods.post,
+        );
+        expect(layer).toBeDefined();
+        expect(layer.route.stack[0].handle).toBe(authenticateConnectionWebhook);
+        expect(layer.route.stack).toHaveLength(2);
+      }
+    });
+  } finally {
+    process.env = saved;
+    log.mockRestore();
+  }
+});
+
 test("webhooks accept valid Twilio signatures and reject altered requests", () => {
   const body = { From: "+15550000000", To: "+15551111111" };
   const signature = twilio.getExpectedTwilioSignature(
