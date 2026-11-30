@@ -38,6 +38,7 @@ import DialCard, {
 } from "./DialCard";
 import AboutPerson from "./AboutPerson";
 import AiCallLive, { useOpenAiCall } from "./AiCallLive";
+import LiveNow from "./LiveNow";
 import AssistantSettings, { useAssistantSettings } from "./AssistantSettings";
 import {
   CallResult,
@@ -835,6 +836,13 @@ function App() {
     },
   });
   // From a lead, the lead stays with the number, as for Call back.
+  // Any listed live call opens in the live view, replacing one already open.
+  // The dial field follows the call's number only while the softphone is idle.
+  const openLiveCall = (call) => {
+    setAiCall(call);
+    if (!running && !preparingRef.current) editNumber(call.to);
+    setPhoneOpen(true);
+  };
   const openAiCall = canAiCall
     ? (phone, lead) => openPhone(phone, lead ? { lead } : null, "ai")
     : null;
@@ -1892,14 +1900,18 @@ function App() {
               </p>
             </section>
           )}
+        {workspaceId && (
+          <LiveNow workspaceId={workspaceId} onOpen={openLiveCall} />
+        )}
         {aiCall && (
           <AiCallLive
             key={aiCall.callSid}
             workspaceId={workspaceId}
             callSid={aiCall.callSid}
             personaName={aiCall.personaName}
-            personName={contactFor(number)?.name}
+            personName={contactFor(aiCall.to)?.name}
             brief={aiCall.brief}
+            direction={aiCall.direction}
             onDone={() => {
               setAiCall(null);
               refreshLeads();

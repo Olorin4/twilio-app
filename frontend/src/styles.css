@@ -2518,3 +2518,43 @@ person and the live AI call. The brief has the keypad's exact size (four
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.live-now {
+  padding: 12px 16px;
+  font-size: 13px;
+}
+.live-now-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.live-now ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.live-now-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.live-now-row:hover,
+.live-now-row:focus-visible {
+  background: rgba(106, 171, 104, 0.12);
+}
+.live-now-row .about-muted {
+  grid-column: 2;
+}

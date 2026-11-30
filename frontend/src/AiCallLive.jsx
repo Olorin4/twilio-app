@@ -102,6 +102,7 @@ export default function AiCallLive({
   personaName,
   personName,
   brief,
+  direction,
   onDone,
 }) {
   const { data, missing } = useAiCall(workspaceId, callSid);
@@ -156,6 +157,7 @@ export default function AiCallLive({
   const elapsed = started ? clock((now - started) / 1000) : clock(0);
   const person = data?.personName || personName || data?.to || "them";
   const persona = personaName || "The agent";
+  const inbound = (data?.direction || direction) === "inbound";
   const result = missing ? "Call ended" : outcomeLabel(data?.outcome);
 
   const send = async (event) => {
@@ -193,7 +195,10 @@ export default function AiCallLive({
       <div className="card ai-live-card">
         <h3 className="ai-live-title" ref={titleRef} tabIndex={-1}>
           {!ended && <span className="live-dot" />}
-          {persona} {ended ? "called" : "is calling"} {person} · {elapsed}
+          {inbound
+            ? `${persona}, ${ended ? "answered" : "answering"} ${person}`
+            : `${persona} ${ended ? "called" : "calling"} ${person}`}{" "}
+          · {elapsed}
         </h3>
         <p className="about-muted" role="status">
           {missing
@@ -218,12 +223,14 @@ export default function AiCallLive({
           ))}
         </ol>
       </div>
-      <div className="card ai-live-card">
-        <span className="about-label">Brief</span>
-        <p className="ai-brief-text">
-          {data?.brief || brief || "No brief for this call."}
-        </p>
-      </div>
+      {!inbound && (
+        <div className="card ai-live-card">
+          <span className="about-label">Brief</span>
+          <p className="ai-brief-text">
+            {data?.brief || brief || "No brief for this call."}
+          </p>
+        </div>
+      )}
       <div className="card ai-live-card">
         {ended ? (
           <div className="ai-live-actions">

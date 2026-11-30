@@ -22,7 +22,7 @@ const OUTCOMES = {
 };
 
 // "+18178653016" → "+1 817 865 3016"; anything else as stored.
-const spaced = (phone) => {
+export const spaced = (phone) => {
   const match = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(phone || "");
   return match ? `+1 ${match[1]} ${match[2]} ${match[3]}` : phone || "";
 };
