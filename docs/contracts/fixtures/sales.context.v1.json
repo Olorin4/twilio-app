@@ -1,0 +1,54 @@
+{
+    "found": true,
+    "asOf": "2026-11-30T16:00:00.000Z",
+    "partial": false,
+    "party": {
+        "name": "Test Carrier LLC",
+        "company": "TEST CARRIER LLC",
+        "mc": "765432",
+        "usdot": "7654321",
+        "email": "dispatch@testcarrier.example"
+    },
+    "opportunity": {
+        "stage": "CONTACTED",
+        "nextAction": "Call back about weekly rates",
+        "nextActionDueAt": "2026-12-02T15:00:00.000Z",
+        "owner": "Test Owner"
+    },
+    "onboarding": null,
+    "activities": [
+        {
+            "kind": "call.logged",
+            "body": "Left a voicemail; asked for a call back after 3 pm.",
+            "at": "2026-11-24T15:10:00.000Z"
+        },
+        {
+            "kind": "note",
+            "body": "Runs two box trucks out of Ohio, looking for steady regional freight.",
+            "at": "2026-11-22T14:00:00.000Z"
+        }
+    ],
+    "emails": [
+        {
+            "kind": "sent",
+            "from": "dispatch@ironwing.example",
+            "subject": "Re: Dispatch for your box trucks",
+            "at": "2026-11-21T12:00:00.000Z",
+            "text": "Our fee is a flat percentage of the gross, charged weekly. Happy to walk you through it on a call."
+        },
+        {
+            "kind": "received",
+            "from": "dispatch@testcarrier.example",
+            "subject": "Re: Dispatch for your box trucks",
+            "at": "2026-11-21T10:00:00.000Z",
+            "text": "What do you charge, and do you cover the Midwest?"
+        },
+        {
+            "kind": "campaign",
+            "from": "dispatch@ironwing.example",
+            "subject": "Dispatch for your box trucks",
+            "at": "2026-11-10T14:00:00.000Z",
+            "text": "Hi, we find loads for small box truck fleets and handle the paperwork. Interested?"
+        }
+    ]
+}

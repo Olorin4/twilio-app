@@ -85,6 +85,13 @@ function getConfig(env = process.env) {
         .filter(Boolean),
     ),
     outboundMinuteRate: decimal(env.OUTBOUND_AI_MINUTE_RATE, 0.014, 0, 10),
+    // Phase 3b: the agents remember. Off until explicitly turned on.
+    memoryEnabled: env.MEMORY_ENABLED === "true",
+    outreachContext: {
+      url: text(env.OUTREACH_CONTEXT_URL),
+      token: text(env.OUTREACH_CONTEXT_TOKEN),
+      secret: text(env.OUTREACH_CONTEXT_SIGNING_SECRET),
+    },
     alertEmail: text(env.RECEPTIONIST_ALERT_EMAIL),
     smtp: {
       host: text(env.SMTP_HOST),
