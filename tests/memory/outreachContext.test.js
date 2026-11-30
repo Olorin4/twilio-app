@@ -165,3 +165,17 @@ test("refreshInBackground swallows errors and logs no phone", async () => {
   expect(JSON.stringify(spy.mock.calls)).not.toContain(phone);
   spy.mockRestore();
 });
+
+test("isKnownNumber: a saved contact or a kept copy, Iron Wing only", async () => {
+  pool.query.mockResolvedValueOnce({ rows: [{ known: true }] });
+  expect(await mem.isKnownNumber(ws, phone)).toBe(true);
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/FROM phone_contacts/);
+  expect(sql).toMatch(/FROM outreach_context/);
+  expect(params).toEqual([ws, phone]);
+  pool.query.mockResolvedValueOnce({ rows: [{ known: false }] });
+  expect(await mem.isKnownNumber(ws, phone)).toBe(false);
+  pool.query.mockClear();
+  expect(await mem.isKnownNumber(other, phone)).toBe(false);
+  expect(pool.query).not.toHaveBeenCalled();
+});

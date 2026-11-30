@@ -129,6 +129,21 @@ async function saveStages(workspaceId, results) {
   }
 }
 
+// Whether a number is worth keeping a copy for: a saved contact in the
+// workspace, or one that already has a kept copy. Spam and one-off callers
+// are neither, so a call from them never asks outreach. Iron Wing only.
+async function isKnownNumber(workspaceId, phone) {
+  if (!isIronWing(workspaceId)) return false;
+  const { rows } = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM phone_contacts
+         WHERE workspace_id = $1 AND phone = $2)
+       OR EXISTS (SELECT 1 FROM outreach_context
+         WHERE workspace_id = $1 AND phone = $2) AS known`,
+    [workspaceId, phone],
+  );
+  return rows[0]?.known === true;
+}
+
 async function isOpenProspect(workspaceId, phone) {
   if (!isIronWing(workspaceId)) return false;
   const row = await readRow(workspaceId, phone);
@@ -141,5 +156,6 @@ module.exports = {
   getOutreachContext,
   refreshInBackground,
   saveStages,
+  isKnownNumber,
   isOpenProspect,
 };

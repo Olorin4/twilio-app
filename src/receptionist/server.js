@@ -64,6 +64,8 @@ function attach(httpServer, deps = {}) {
       require("../memory/outreachContext").getOutreachContext(...args),
     refreshOutreach = (...args) =>
       require("../memory/outreachContext").refreshInBackground(...args),
+    isKnownNumber = (...args) =>
+      require("../memory/outreachContext").isKnownNumber(...args),
     saveMemorySnapshot = (...args) =>
       require("./store").saveMemorySnapshot(...args),
     setupTimeoutMs = 5000,
@@ -215,10 +217,13 @@ function attach(httpServer, deps = {}) {
             )
             // Then, with memory on, the kept outreach copy of an inbound
             // caller is refreshed in the background, so the next call finds
-            // it current. It never holds up finalize, and refreshInBackground
-            // calls outreach only for Iron Wing.
-            .then(() => {
-              if (phone && config.memoryEnabled)
+            // it current - only for a saved contact or a number that already
+            // has a kept copy, never for every spam or one-off caller. It
+            // never holds up finalize, and outreach is asked only for Iron
+            // Wing.
+            .then(async () => {
+              if (!phone || !config.memoryEnabled) return;
+              if (await isKnownNumber(context.workspaceId, phone))
                 refreshOutreach(context.workspaceId, phone);
             })
             .catch(() =>

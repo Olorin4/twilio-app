@@ -577,6 +577,8 @@ describe("inbound memory", () => {
     buildMemory: jest.fn().mockResolvedValue(memoryText),
     getOutreachContext: jest.fn().mockResolvedValue(outreach),
     refreshOutreach: jest.fn(),
+    // A saved contact, or a number with a kept outreach copy.
+    isKnownNumber: jest.fn().mockResolvedValue(true),
     saveMemorySnapshot: jest.fn().mockResolvedValue(),
     ...overrides,
   });
@@ -732,6 +734,42 @@ describe("inbound memory", () => {
       context.workspaceId,
       context.from,
     );
+    expect(deps.isKnownNumber).toHaveBeenCalledWith(
+      context.workspaceId,
+      context.from,
+    );
+    ws.close();
+  });
+
+  test("no refresh for a caller who is neither a saved contact nor has a kept copy", async () => {
+    const { ws, session } = await started({
+      isKnownNumber: jest.fn().mockResolvedValue(false),
+    });
+    session.options.onFinished({ callSid: sid });
+    await until(() => deps.isKnownNumber.mock.calls.length === 1);
+    expect(deps.isKnownNumber).toHaveBeenCalledWith(
+      context.workspaceId,
+      context.from,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(deps.refreshOutreach).not.toHaveBeenCalled();
+    ws.close();
+  });
+
+  test("a failing known-number check skips the refresh with a fixed line", async () => {
+    const { ws, session } = await started({
+      isKnownNumber: jest.fn().mockRejectedValue(new Error("+15551230009")),
+    });
+    session.options.onFinished({ callSid: sid });
+    await until(() =>
+      console.error.mock.calls.some(
+        ([line]) => line === "Receptionist outreach refresh failed.",
+      ),
+    );
+    expect(deps.refreshOutreach).not.toHaveBeenCalled();
+    expect(JSON.stringify(console.error.mock.calls)).not.toContain(
+      context.from,
+    );
     ws.close();
   });
 
@@ -772,6 +810,7 @@ describe("inbound memory", () => {
       await until(() => deps.finalize.mock.calls.length === 1);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(deps.refreshOutreach).not.toHaveBeenCalled();
+      expect(deps.isKnownNumber).not.toHaveBeenCalled();
       ws.close();
       for (const c of clients.splice(0)) c.terminate();
       server.closeAllConnections?.();
