@@ -130,9 +130,11 @@ describe("outreach client", () => {
   });
 
   test("a fresh nonce is used for every request", async () => {
-    const fetchMock = jest
-      .spyOn(global, "fetch")
-      .mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ found: false }),
+    });
     await fetchContext("+15551234567");
     await fetchContext("+15551234567");
     const [a, b] = fetchMock.mock.calls.map(
@@ -140,6 +142,60 @@ describe("outreach client", () => {
     );
     expect(a).not.toBe(b);
   });
+
+  test.each([
+    ["http://outreach:3012/", "/internal/sales/context?phone=%2B15551234567"],
+    ["https://host/api", "/api/internal/sales/context?phone=%2B15551234567"],
+    ["https://host/api/", "/api/internal/sales/context?phone=%2B15551234567"],
+  ])("signs the path actually requested for base %s", async (base, signed) => {
+    process.env.OUTREACH_CONTEXT_URL = base;
+    const fetchMock = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ found: false }),
+    });
+    await fetchContext("+15551234567");
+    const [url, init] = fetchMock.mock.calls[0];
+    const requested = new URL(url);
+    expect(requested.pathname + requested.search).toBe(signed);
+    const m = /^t=(\d+),v2=([0-9a-f]{64})$/.exec(
+      init.headers["X-IW-Signature"],
+    );
+    const canonical = [
+      m[1],
+      "GET",
+      signed,
+      "",
+      "",
+      hex(""),
+      init.headers["X-IW-Nonce"],
+    ].join("\n");
+    expect(m[2]).toBe(mac("test-secret", canonical));
+  });
+
+  test.each([null, [], { partial: false }, { found: "yes" }, "text"])(
+    "fetchContext rejects an unreadable body %j",
+    async (body) => {
+      jest
+        .spyOn(global, "fetch")
+        .mockResolvedValue({ ok: true, status: 200, json: async () => body });
+      await expect(fetchContext("+15551234567")).rejects.toThrow(
+        "outreach unreadable",
+      );
+    },
+  );
+
+  test.each([null, {}, { results: {} }, { results: "x" }])(
+    "fetchStages rejects an unreadable body %j",
+    async (body) => {
+      jest
+        .spyOn(global, "fetch")
+        .mockResolvedValue({ ok: true, status: 200, json: async () => body });
+      await expect(fetchStages(["+15551234567"])).rejects.toThrow(
+        "outreach unreadable",
+      );
+    },
+  );
 
   test("a non-200 answer rejects with the status", async () => {
     jest

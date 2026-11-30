@@ -28,9 +28,17 @@ function signV2({ secret, method, pathAndQuery, rawBody, nonce, unixSeconds }) {
   return `t=${unixSeconds},v2=${mac}`;
 }
 
-async function request(method, pathAndQuery, rawBody, timeoutMs) {
+async function request(method, route, rawBody, timeoutMs) {
   const { url, token, secret } = getConfig().outreachContext;
   if (!url || !token || !secret) throw new Error("outreach not configured");
+  let target;
+  try {
+    target = new URL(url.replace(/\/+$/, "") + route);
+  } catch {
+    throw new Error("outreach not configured");
+  }
+  // Sign what the server will see, including any path prefix on the base.
+  const pathAndQuery = target.pathname + target.search;
   const nonce = crypto.randomBytes(16).toString("hex");
   const headers = {
     Authorization: `Bearer ${token}`,
@@ -47,7 +55,7 @@ async function request(method, pathAndQuery, rawBody, timeoutMs) {
   if (method === "POST") headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(url.replace(/\/+$/, "") + pathAndQuery, {
+    response = await fetch(target.href, {
       method,
       headers,
       body: method === "POST" ? rawBody : undefined,
@@ -66,15 +74,20 @@ async function request(method, pathAndQuery, rawBody, timeoutMs) {
   }
 }
 
-function fetchContext(phone, { stageOnly = false, timeoutMs } = {}) {
+const unreadable = () => new Error("outreach unreadable");
+
+async function fetchContext(phone, { stageOnly = false, timeoutMs } = {}) {
   // The "+" must go out as %2B, or the server reads it as a space.
   const query = `phone=${encodeURIComponent(phone)}${stageOnly ? "&stageOnly=1" : ""}`;
-  return request(
+  const body = await request(
     "GET",
     `/internal/sales/context?${query}`,
     "",
     timeoutMs || DEFAULT_TIMEOUT_MS,
   );
+  if (!body || typeof body !== "object" || typeof body.found !== "boolean")
+    throw unreadable();
+  return body;
 }
 
 async function fetchStages(phones, { timeoutMs } = {}) {
@@ -84,6 +97,7 @@ async function fetchStages(phones, { timeoutMs } = {}) {
     JSON.stringify({ phones }),
     timeoutMs || DEFAULT_TIMEOUT_MS,
   );
+  if (!Array.isArray(body?.results)) throw unreadable();
   return body.results;
 }
 
