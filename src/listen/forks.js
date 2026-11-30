@@ -3,9 +3,10 @@
 The first listener starts a Twilio Media Stream fork of the call; the last one
 to leave stops it, since Twilio bills the fork for as long as it runs. The
 fork's audio is mixed and sent to every listener on a steady 20 ms clock. No
-I/O of its own: starting and stopping the fork are passed in. Nothing here
-may throw out of a socket handler or a timer, because an uncaught exception
-would take the whole app, and every call, down. */
+I/O of its own: starting and stopping the fork are passed in, and whatever
+startStream resolves to is what stopStream is given. Nothing here may throw
+out of a socket handler or a timer, because an uncaught exception would take
+the whole app, and every call, down. */
 
 const { createMixer } = require("./mixer");
 
@@ -132,7 +133,7 @@ function createForks({
   function stopFork(callSid, entry) {
     const stop = entry.started
       .then(
-        (stream) => stopStream(callSid, stream?.name),
+        (stream) => stopStream(callSid, stream),
         () => {},
       )
       .catch(() => console.error("Listen fork could not be stopped."))
@@ -162,6 +163,9 @@ function createForks({
       }
       return;
     }
+    // A fork socket that connects again replaces the old one, which is
+    // closed so it cannot linger.
+    if (entry.twilio && entry.twilio !== ws) closeTwilio(entry);
     entry.twilio = ws;
     ws.on("message", (data) => {
       try {

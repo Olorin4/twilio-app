@@ -224,7 +224,10 @@ describe("the Twilio fork", () => {
       provider_connection_id: connectionId,
     });
     store.numberOfConnection.mockResolvedValue("number-1");
-    create = jest.fn().mockResolvedValue({ name: `listen-${sid}` });
+    create = jest.fn(async (params) => ({
+      sid: `MZ${"3".repeat(32)}`,
+      name: params.name,
+    }));
     update = jest.fn().mockResolvedValue({});
     streams = Object.assign(
       jest.fn(() => ({ update })),
@@ -238,7 +241,7 @@ describe("the Twilio fork", () => {
   test("starts a both-tracks fork to the connection's listen socket, with a secret for this call", async () => {
     const forkSecrets = createTickets();
     const { startStream } = twilioStreams(forkSecrets);
-    expect(await startStream(sid)).toEqual({ name: `listen-${sid}` });
+    const started = await startStream(sid);
     expect(store.numberOfConnection).toHaveBeenCalledWith("w", connectionId);
     expect(getProvider).toHaveBeenCalledWith("w", "number-1");
     expect(calls).toHaveBeenCalledWith(sid);
@@ -246,12 +249,20 @@ describe("the Twilio fork", () => {
     expect(params).toMatchObject({
       url: `wss://example.test/webhooks/${connectionId}/listen/ws`,
       track: "both_tracks",
-      name: `listen-${sid}`,
       "parameter1.name": "secret",
     });
+    expect(params.name).toMatch(new RegExp(`^listen-${sid}-[0-9a-f]{8}$`));
+    expect(started).toEqual({ sid: `MZ${"3".repeat(32)}`, name: params.name });
     expect(forkSecrets.consume(params["parameter1.value"])).toEqual({
       callSid: sid,
     });
+  });
+
+  test("two consecutive forks on one call get different names", async () => {
+    const { startStream } = twilioStreams(createTickets());
+    const first = await startStream(sid);
+    const second = await startStream(sid);
+    expect(first.name).not.toBe(second.name);
   });
 
   test("a call on the legacy connection uses /listen/ws", async () => {
@@ -260,9 +271,14 @@ describe("the Twilio fork", () => {
     expect(create.mock.calls[0][0].url).toBe("wss://example.test/listen/ws");
   });
 
-  test("stops the fork by name", async () => {
-    await twilioStreams(createTickets()).stopStream(sid, `listen-${sid}`);
-    expect(streams).toHaveBeenCalledWith(`listen-${sid}`);
+  test("stops the fork by the SID Twilio gave it", async () => {
+    const streamSid = `MZ${"3".repeat(32)}`;
+    await twilioStreams(createTickets()).stopStream(sid, {
+      sid: streamSid,
+      name: `listen-${sid}-a1b2c3d4`,
+    });
+    expect(calls).toHaveBeenCalledWith(sid);
+    expect(streams).toHaveBeenCalledWith(streamSid);
     expect(update).toHaveBeenCalledWith({ status: "stopped" });
   });
 });

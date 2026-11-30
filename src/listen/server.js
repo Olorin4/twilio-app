@@ -6,6 +6,7 @@ receives it, mixed. Express middleware does not run on upgrades, so each
 endpoint does its own checks: Twilio's signature and the fork's single-use
 secret, or the tab's single-use listen ticket. */
 
+const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 const { createForks } = require("./forks");
 const ticketStore = require("./tickets");
@@ -42,7 +43,9 @@ function twilioStreams(forkSecrets) {
       ? `/webhooks/${provider.id}/listen/ws`
       : "/listen/ws";
     const secret = forkSecrets.issue({ callSid });
-    const name = `listen-${callSid}`;
+    // Unique per fork: Twilio may refuse a name already used on this call,
+    // even by a stream that has stopped, so listening again would fail.
+    const name = `listen-${callSid}-${crypto.randomBytes(4).toString("hex")}`;
     const stream = await provider.client.calls(callSid).streams.create({
       url: base + path,
       track: "both_tracks",
@@ -50,14 +53,15 @@ function twilioStreams(forkSecrets) {
       "parameter1.name": "secret",
       "parameter1.value": secret,
     });
-    return { name: stream?.name || name };
+    return { sid: stream.sid, name };
   }
 
-  async function stopStream(callSid, name) {
+  // Stopped by the SID Twilio gave the fork; the name only as a fallback.
+  async function stopStream(callSid, stream) {
     const provider = await providerFor(callSid);
     await provider.client
       .calls(callSid)
-      .streams(name)
+      .streams(stream?.sid || stream?.name)
       .update({ status: "stopped" });
   }
 

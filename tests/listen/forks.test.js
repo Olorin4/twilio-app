@@ -1,6 +1,7 @@
 const { createForks } = require("../../src/listen/forks");
 
 const sid = `CA${"1".repeat(32)}`;
+const stream = { sid: `MZ${"2".repeat(32)}`, name: `listen-${sid}-a1b2c3d4` };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function fakeSocket() {
@@ -48,7 +49,7 @@ let forks;
 beforeEach(() => {
   jest.spyOn(console, "error").mockImplementation(() => {});
   timers = fakeTimers();
-  startStream = jest.fn().mockResolvedValue({ name: `listen-${sid}` });
+  startStream = jest.fn().mockResolvedValue(stream);
   stopStream = jest.fn().mockResolvedValue();
   forks = createForks({
     startStream,
@@ -76,7 +77,7 @@ test("two listeners share one stream; it stops only when the second leaves", asy
 
   forks.removeListener(sid, b);
   await flush();
-  expect(stopStream).toHaveBeenCalledWith(sid, `listen-${sid}`);
+  expect(stopStream).toHaveBeenCalledWith(sid, stream);
   expect(forks.listeners(sid)).toBe(0);
   // Nothing keeps ticking or pinging for a call nobody listens to.
   expect(timers.count()).toBe(0);
@@ -124,7 +125,7 @@ test('callEnded closes listeners with 1000 "call ended" and stops the stream', a
   expect(b.close).toHaveBeenCalledWith(1000, "call ended");
   // An inbound call can outlive its AI session; the fork must not bill on.
   expect(stopStream).toHaveBeenCalledTimes(1);
-  expect(stopStream).toHaveBeenCalledWith(sid, `listen-${sid}`);
+  expect(stopStream).toHaveBeenCalledWith(sid, stream);
   expect(twilioWs.close).toHaveBeenCalled();
   expect(forks.listeners(sid)).toBe(0);
   expect(timers.count()).toBe(0);
@@ -233,7 +234,7 @@ test("addListener twice at once calls startStream once", async () => {
   forks.addListener(sid, fakeSocket());
   forks.addListener(sid, fakeSocket());
   await flush();
-  resolve({ name: `listen-${sid}` });
+  resolve(stream);
   await flush();
   expect(startStream).toHaveBeenCalledTimes(1);
   expect(forks.listeners(sid)).toBe(2);
@@ -263,13 +264,52 @@ test("a listener who leaves before the stream started still stops it once it has
   forks.removeListener(sid, a);
   await flush();
   expect(stopStream).not.toHaveBeenCalled();
-  resolve({ name: `listen-${sid}` });
+  resolve(stream);
   await flush();
-  expect(stopStream).toHaveBeenCalledWith(sid, `listen-${sid}`);
+  expect(stopStream).toHaveBeenCalledWith(sid, stream);
 });
 
 test("a Twilio socket for a call nobody listens to is closed", () => {
   const twilioWs = fakeSocket();
   forks.twilioConnected(sid, twilioWs);
   expect(twilioWs.close).toHaveBeenCalled();
+});
+
+test("stopStream gets exactly what startStream resolved to", async () => {
+  const a = fakeSocket();
+  forks.addListener(sid, a);
+  await flush();
+  forks.removeListener(sid, a);
+  await flush();
+  expect(stopStream.mock.calls[0][1]).toBe(stream);
+});
+
+test("a second Twilio socket for the same call closes the first", async () => {
+  const a = fakeSocket();
+  const first = fakeSocket();
+  const second = fakeSocket();
+  forks.addListener(sid, a);
+  await flush();
+  forks.twilioConnected(sid, first);
+  forks.twilioConnected(sid, first); // the same socket again is left open
+  expect(first.close).not.toHaveBeenCalled();
+  forks.twilioConnected(sid, second);
+  expect(first.close).toHaveBeenCalledWith(1000);
+  expect(second.close).not.toHaveBeenCalled();
+
+  // Media still flows from the new socket.
+  second.emit(
+    "message",
+    Buffer.from(
+      JSON.stringify({
+        event: "media",
+        media: {
+          track: "outbound",
+          payload: Buffer.alloc(160, 0x80).toString("base64"),
+        },
+      }),
+    ),
+  );
+  timers.fire(20);
+  expect(a.send.mock.calls[0][0].readInt16LE(0)).toBe(32124);
 });
