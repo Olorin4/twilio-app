@@ -29,7 +29,13 @@ const KIND_LABEL = {
   assist: "Live Assist",
 };
 
-export default function Timeline({ phone, workspaceId, onClose, onOpenLink }) {
+export default function Timeline({
+  phone,
+  workspaceId,
+  onClose,
+  onOpenLink,
+  onAiCall,
+}) {
   const [contact, setContact] = useState(null);
   const [entries, setEntries] = useState([]);
   const [next, setNext] = useState(null);
@@ -106,6 +112,14 @@ export default function Timeline({ phone, workspaceId, onClose, onOpenLink }) {
               </p>
             )}
           </div>
+          {onAiCall && (
+            <button
+              className="button button-light timeline-ai-call"
+              onClick={() => onAiCall(phone)}
+            >
+              <Bot size={14} /> AI call…
+            </button>
+          )}
           <button
             className="icon-button"
             aria-label="Close history"

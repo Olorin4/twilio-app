@@ -3,16 +3,13 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  AudioLines,
   ChevronDown,
   CornerDownLeft,
   Delete,
-  Grid3x3,
   Headphones,
   History,
   MessageSquare,
   Mic,
-  MicOff,
   Phone,
   PhoneCall,
   PhoneIncoming,
@@ -29,8 +26,18 @@ import {
 } from "lucide-react";
 import { useVoice } from "./useVoice";
 import Contacts from "./Contacts";
-import Leads, { Script } from "./Leads";
+import Leads from "./Leads";
 import PhoneDrawer from "./PhoneDrawer";
+import DialCard, {
+  AiDialCard,
+  CallActions,
+  Keypad,
+  LineSelect,
+  PhoneStatus,
+  SmsEditor,
+} from "./DialCard";
+import AboutPerson from "./AboutPerson";
+import AiCallLive from "./AiCallLive";
 import AssistantSettings, { useAssistantSettings } from "./AssistantSettings";
 import {
   CallResult,
@@ -61,20 +68,6 @@ import { callerLines } from "./callerLines.mjs";
 import "./styles.css";
 import { readSendResult } from "./sendResult.mjs";
 
-const keypad = [
-  ["1", ""],
-  ["2", "ABC"],
-  ["3", "DEF"],
-  ["4", "GHI"],
-  ["5", "JKL"],
-  ["6", "MNO"],
-  ["7", "PQRS"],
-  ["8", "TUV"],
-  ["9", "WXYZ"],
-  ["*", ""],
-  ["0", "+"],
-  ["#", ""],
-];
 const clockZones = [
   ["America/New_York", "Eastern"],
   ["America/Chicago", "Central"],
@@ -164,6 +157,7 @@ function TimeClock({ zone, onZoneChange }) {
   );
 }
 const normalizePhone = (value) => String(value || "").replace(/[\s().-]/g, "");
+const emptyAiDraft = { agentKey: "", personaName: "", brief: "" };
 const activityNumber = (row, view) => {
   if (view === "messages")
     return row.outgoing ? row.to_number : row.from_number;
@@ -279,6 +273,8 @@ function App() {
       .catch(() => {});
   }, []);
   const isOwner = me?.role !== "member";
+  // The AI call API is for owners only; members never see the switch.
+  const canAiCall = me?.role === "owner";
   const voice = useVoice(
     workspaces.find((workspace) => workspace.id === workspaceId),
   );
@@ -288,6 +284,11 @@ function App() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [callKeypadOpen, setCallKeypadOpen] = useState(false);
   const [phoneContext, setPhoneContext] = useState(null);
+  // The drawer's "I call" / "AI calls" switch, the AI call being drafted
+  // (kept across switches) and the AI call while it runs.
+  const [phoneMode, setPhoneMode] = useState("call");
+  const [aiDraft, setAiDraft] = useState(emptyAiDraft);
+  const [aiCall, setAiCall] = useState(null);
   const [assistSelected, setAssistSelected] = useState(true);
   const [sessionId, setSessionId] = useState(null);
   const [sessionRevision, setSessionRevision] = useState(0);
@@ -729,6 +730,7 @@ function App() {
     setAssistSelected(true);
     setSessionId(null);
     setPhoneContext(null);
+    setAiDraft(emptyAiDraft);
     setSmsBody("");
     setSmsOpen(false);
     setSmsFeedback(null);
@@ -755,6 +757,8 @@ function App() {
           "refresh-failed": "Refresh failed",
         }[token.state];
   const running = !!voice.call;
+  // A phone call in progress needs the keypad and its controls.
+  const dialMode = canAiCall && !running ? phoneMode : "call";
   useEffect(() => {
     if (running) setSmsOpen(false);
   }, [running]);
@@ -800,15 +804,20 @@ function App() {
     setSmsBody("");
     setSmsFeedback(null);
   };
-  const openPhone = (phone, context = null) => {
-    if (!running && !preparingRef.current) {
+  const openPhone = (phone, context = null, mode = "call") => {
+    if (!running && !preparingRef.current && !aiCall) {
       setSessionId(null);
       setAssistSelected(true);
       editNumber(phone);
       setPhoneContext(context);
+      setPhoneMode(mode);
     }
     setPhoneOpen(true);
   };
+  // From a lead, the lead stays with the number, as for Call back.
+  const openAiCall = canAiCall
+    ? (phone, lead) => openPhone(phone, lead ? { lead } : null, "ai")
+    : null;
   // A lead can't be opened on its own, so a leads link opens the Leads view.
   const openTimelineLink = (link) => {
     setTimelinePhone(null);
@@ -859,6 +868,7 @@ function App() {
   const keyDown = (event) => {
     if (
       event.key === "Enter" &&
+      dialMode === "call" &&
       !smsOpen &&
       online &&
       !running &&
@@ -866,6 +876,40 @@ function App() {
     )
       dial();
   };
+  // The number field, the same in both modes of the dial card.
+  const numberInput = (
+    <div className="dial-field">
+      <label htmlFor="dial-number">PHONE NUMBER</label>
+      <div className="input-wrap">
+        {!number && (
+          <button
+            aria-label="Add plus prefix"
+            disabled={!!number || running || preparing}
+            onClick={() => editNumber("+")}
+          >
+            +
+          </button>
+        )}
+        <input
+          id="dial-number"
+          type="tel"
+          autoComplete="tel"
+          value={number}
+          disabled={running || preparing}
+          onChange={(event) => editNumber(event.target.value)}
+          onKeyDown={keyDown}
+          placeholder="Enter a phone number"
+        />
+        <button
+          aria-label="Delete last digit"
+          disabled={!number || running || preparing}
+          onClick={() => editNumber(number.slice(0, -1))}
+        >
+          <Delete size={19} />
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="app-shell">
@@ -884,6 +928,7 @@ function App() {
                 value={workspaceId}
                 disabled={
                   !!voice.call ||
+                  !!aiCall ||
                   preparing ||
                   voice.connection === "connecting" ||
                   smsSending ||
@@ -1355,6 +1400,7 @@ function App() {
                 <Contacts
                   key={workspaceId}
                   onDial={(phone) => openPhone(phone)}
+                  onAiCall={openAiCall}
                   onHistory={setTimelinePhone}
                 />
               ) : view === "leads" ? (
@@ -1365,6 +1411,7 @@ function App() {
                   timeZone={timeZone}
                   canCall={!running && !preparing}
                   onCall={(phone, lead) => openPhone(phone, { lead })}
+                  onAiCall={openAiCall}
                   onStatus={setLeadStatus}
                   onHistory={setTimelinePhone}
                 />
@@ -1815,227 +1862,174 @@ function App() {
               workspace={workspaceId}
             />
           )}
-        {phoneContext?.lead && voice.call?.direction !== "incoming" && (
-          <section className="card phone-brief">
-            <h3>Callback preparation</h3>
-            <p>
-              {phoneContext.lead.callbackPromise || "No callback time promised"}
-            </p>
-            {phoneContext.lead.from &&
-              normalizePhone(phoneContext.lead.from) !==
-                normalizePhone(number) && (
-                <p>Caller ID {phoneContext.lead.from}</p>
-              )}
-            {phoneContext.lead.summary && <p>{phoneContext.lead.summary}</p>}
-            <Script lead={phoneContext.lead} fallback />
-          </section>
-        )}
-        {phoneContext?.missed && voice.call?.direction !== "incoming" && (
-          <section className="card phone-brief">
-            <h3>Missed call script</h3>
-            <p>
-              Hi, this is [your name] from Iron Wing Dispatching. I’m returning
-              your call. How can I help?
-            </p>
-          </section>
-        )}
-        <section className="dial-card card" aria-label="Phone dialer">
-          <div className={`phone-status ${online ? "ready" : ""}`}>
-            <span className="status-pulse" />
-            <span>
-              {online
-                ? "Ready to make and receive calls and messages"
-                : voice.connection === "connecting"
-                  ? "Connecting to your phone…"
-                  : "Connect your phone to get started"}
-            </span>
-          </div>
-          {!online && (
-            <button
-              className="connect-button"
-              disabled={voice.connection === "connecting"}
-              onClick={voice.start}
-            >
-              <AudioLines size={17} />
-              {voice.connection === "connecting"
-                ? "Connecting…"
-                : "Connect phone"}
-            </button>
+        {phoneContext?.missed &&
+          dialMode === "call" &&
+          voice.call?.direction !== "incoming" && (
+            <section className="card phone-brief">
+              <h3>Missed call script</h3>
+              <p>
+                Hi, this is [your name] from Iron Wing Dispatching. I’m
+                returning your call. How can I help?
+              </p>
+            </section>
           )}
-          {voice.member && voice.lines.length > 1 && (
-            <div className="dial-field">
-              <label htmlFor="caller-id">CALL AND TEXT FROM</label>
-              <select
-                id="caller-id"
-                className="caller-id-select"
-                value={voice.lineId}
-                disabled={running || preparing || smsSending}
-                onChange={(event) => voice.chooseLine(event.target.value)}
-              >
-                {voice.lines.map((line) => (
-                  <option key={line.numberId} value={line.numberId}>
-                    {line.label
-                      ? `${line.label} · ${line.phoneNumber}`
-                      : line.phoneNumber}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div className="dial-field">
-            <label htmlFor="dial-number">PHONE NUMBER</label>
-            <div className="input-wrap">
-              {!number && (
-                <button
-                  aria-label="Add plus prefix"
-                  disabled={!!number || running || preparing}
-                  onClick={() => editNumber("+")}
-                >
-                  +
-                </button>
-              )}
-              <input
-                id="dial-number"
-                type="tel"
-                autoComplete="tel"
-                value={number}
-                disabled={running || preparing}
-                onChange={(event) => editNumber(event.target.value)}
-                onKeyDown={keyDown}
-                placeholder="Enter a phone number"
+        {aiCall && (
+          <AiCallLive
+            key={aiCall.callSid}
+            workspaceId={workspaceId}
+            callSid={aiCall.callSid}
+            personaName={aiCall.personaName}
+            personName={contactFor(number)?.name}
+            brief={aiCall.brief}
+            onDone={() => {
+              setAiCall(null);
+              refreshLeads();
+            }}
+          />
+        )}
+        {aiCall && !running ? null : dialMode === "ai" ? (
+          <AiDialCard
+            key={workspaceId}
+            workspaceId={workspaceId}
+            to={normalizePhone(number)}
+            numberInput={numberInput}
+            draft={aiDraft}
+            onDraftChange={setAiDraft}
+            onModeChange={setPhoneMode}
+            onStarted={(call) => {
+              setAiCall(call);
+              setAiDraft((draft) => ({ ...draft, brief: "" }));
+            }}
+          />
+        ) : (
+          <DialCard
+            mode="call"
+            onModeChange={canAiCall ? setPhoneMode : undefined}
+            modeLocked={running || preparing || smsSending}
+            status={
+              <PhoneStatus
+                connection={voice.connection}
+                onConnect={voice.start}
               />
-              <button
-                aria-label="Delete last digit"
-                disabled={!number || running || preparing}
-                onClick={() => editNumber(number.slice(0, -1))}
-              >
-                <Delete size={19} />
-              </button>
-            </div>
-          </div>
-          {live && (
-            <div className="call-actions">
-              <button
-                type="button"
-                className="call-action-button"
-                onClick={voice.toggleMute}
-              >
-                {voice.muted ? <MicOff size={17} /> : <Mic size={17} />}
-                {voice.muted ? "Unmute" : "Mute"}
-              </button>
-              <button
-                type="button"
-                className="call-action-button"
-                aria-expanded={callKeypadOpen}
-                aria-controls="phone-keypad"
-                onClick={() => setCallKeypadOpen((open) => !open)}
-              >
-                <Grid3x3 size={17} />
-                {callKeypadOpen ? "Hide keypad" : "Keypad"}
-              </button>
-            </div>
-          )}
-          <div className="keypad-area">
-            <div
-              id="phone-keypad"
-              className="keypad"
-              hidden={live && !callKeypadOpen}
-              inert={smsOpen ? true : undefined}
-              aria-label={live ? "Call keypad" : "Dial pad"}
-            >
-              {keypad.map(([value, letters]) => (
-                <button
-                  key={value}
-                  type="button"
-                  disabled={
-                    preparing || (running && voice.call.phase !== "active")
-                  }
-                  onClick={() => pressing(value)}
-                  aria-label={`Digit ${value}`}
-                >
-                  <span>{value}</span>
-                  <small>{letters || "\u00a0"}</small>
-                </button>
-              ))}
-            </div>
-            {smsOpen && (
-              <div className="sms-editor">
-                <div className="sms-editor-heading">
-                  <label htmlFor="sms-body">Message</label>
+            }
+            lineControl={
+              voice.member &&
+              voice.lines.length > 1 && (
+                <LineSelect
+                  lines={voice.lines}
+                  value={voice.lineId}
+                  disabled={running || preparing || smsSending}
+                  onChange={voice.chooseLine}
+                />
+              )
+            }
+            numberInput={numberInput}
+            body={
+              <>
+                {live && (
+                  <CallActions
+                    muted={voice.muted}
+                    onMute={voice.toggleMute}
+                    keypadOpen={callKeypadOpen}
+                    onKeypad={() => setCallKeypadOpen((open) => !open)}
+                  />
+                )}
+                <div className="keypad-area">
+                  <Keypad
+                    live={live}
+                    open={callKeypadOpen}
+                    smsOpen={smsOpen}
+                    disabled={
+                      preparing || (running && voice.call.phase !== "active")
+                    }
+                    onPress={pressing}
+                  />
+                  {smsOpen && (
+                    <SmsEditor
+                      body={smsBody}
+                      onChange={setSmsBody}
+                      onClose={() => setSmsOpen(false)}
+                    />
+                  )}
+                </div>
+              </>
+            }
+            action={
+              <>
+                {!running && assistEligible && (
+                  <label className="phone-assist-toggle">
+                    <input
+                      type="checkbox"
+                      checked={assistSelected}
+                      disabled={preparing}
+                      onChange={(event) =>
+                        setAssistSelected(event.target.checked)
+                      }
+                    />
+                    Live assist
+                  </label>
+                )}
+                <div className="dial-buttons">
+                  {!running && (
+                    <button
+                      className="call-button"
+                      disabled={!online || !number.trim() || preparing}
+                      onClick={dial}
+                    >
+                      <Phone size={18} />{" "}
+                      {preparing ? "Preparing…" : "Call number"}
+                    </button>
+                  )}
                   <button
+                    className="button sms-button"
                     type="button"
-                    className="icon-button"
-                    aria-label="Close message editor"
-                    onClick={() => setSmsOpen(false)}
+                    disabled={
+                      smsSending ||
+                      running ||
+                      preparing ||
+                      (smsOpen && (!number.trim() || !smsBody.trim()))
+                    }
+                    onClick={() => (smsOpen ? sendMessage() : setSmsOpen(true))}
                   >
-                    <X size={18} />
+                    <Send size={16} />{" "}
+                    {smsSending ? "Sending…" : "Send message"}
                   </button>
                 </div>
-                <textarea
-                  id="sms-body"
-                  autoFocus
-                  maxLength={1600}
-                  value={smsBody}
-                  onChange={(event) => setSmsBody(event.target.value)}
-                  placeholder="Write your message"
-                />
-                <small>
-                  {smsBody.length}/1600 characters · Only message recipients who
-                  have consented.
-                </small>
-              </div>
-            )}
-          </div>
-          {!running && assistEligible && (
-            <label className="phone-assist-toggle">
-              <input
-                type="checkbox"
-                checked={assistSelected}
-                disabled={preparing}
-                onChange={(event) => setAssistSelected(event.target.checked)}
-              />
-              Live assist
-            </label>
-          )}
-          <div className="dial-buttons">
-            {!running && (
-              <button
-                className="call-button"
-                disabled={!online || !number.trim() || preparing}
-                onClick={dial}
-              >
-                <Phone size={18} /> {preparing ? "Preparing…" : "Call number"}
-              </button>
-            )}
-            <button
-              className="button sms-button"
-              type="button"
-              disabled={
-                smsSending ||
-                running ||
-                preparing ||
-                (smsOpen && (!number.trim() || !smsBody.trim()))
+                {smsFeedback && (
+                  <p
+                    className={
+                      smsFeedback.success ? "sms-success" : "contact-form-error"
+                    }
+                    role="status"
+                  >
+                    {smsFeedback.text}
+                  </p>
+                )}
+                <div className="dial-footer">
+                  <ShieldCheck size={14} />
+                  <span>Connected securely with Twilio</span>
+                </div>
+              </>
+            }
+          />
+        )}
+        {isTimelinePhone(normalizePhone(number)) &&
+          voice.call?.direction !== "incoming" && (
+            <AboutPerson
+              key={`${workspaceId}:${normalizePhone(number)}:${aiCall?.callSid || ""}`}
+              workspaceId={workspaceId}
+              phone={normalizePhone(number)}
+              personaName={
+                aiCall || dialMode === "ai"
+                  ? (aiCall || aiDraft).personaName || "The agent"
+                  : null
               }
-              onClick={() => (smsOpen ? sendMessage() : setSmsOpen(true))}
-            >
-              <Send size={16} /> {smsSending ? "Sending…" : "Send message"}
-            </button>
-          </div>
-          {smsFeedback && (
-            <p
-              className={
-                smsFeedback.success ? "sms-success" : "contact-form-error"
-              }
-              role="status"
-            >
-              {smsFeedback.text}
-            </p>
+              leads={leads}
+              lead={phoneContext?.lead}
+              onHistory={setTimelinePhone}
+              onSaved={refreshContacts}
+            />
           )}
-          <div className="dial-footer">
-            <ShieldCheck size={14} />
-            <span>Connected securely with Twilio</span>
-          </div>
-        </section>
         {phoneContext?.history && !ringing && (
           <HistoryResult
             key={phoneContext.history}
@@ -2072,6 +2066,13 @@ function App() {
           workspaceId={workspaceId}
           onClose={() => setTimelinePhone(null)}
           onOpenLink={openTimelineLink}
+          onAiCall={
+            openAiCall &&
+            ((phone) => {
+              setTimelinePhone(null);
+              openAiCall(phone);
+            })
+          }
         />
       )}
     </div>

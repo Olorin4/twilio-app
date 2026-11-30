@@ -1,0 +1,282 @@
+import React, { useEffect, useState } from "react";
+import { History } from "lucide-react";
+import { apiFetch } from "./api";
+import { Script } from "./Leads";
+import { callerIdNote } from "./leadCard.mjs";
+import { findContact, latestAiCall } from "./aiCall.mjs";
+
+const MAX_NOTES = 2000;
+
+const KIND = {
+  agent_call: "AI agent",
+  assist: "Live Assist",
+  text: "Text",
+};
+
+// "Nov 21 · AI agent, outbound · Lead: wants a call back tomorrow"
+function entryLine(entry) {
+  const date = new Date(entry.at);
+  const day = Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+  const kind = KIND[entry.kind]
+    ? [KIND[entry.kind], entry.kind !== "assist" && entry.direction]
+        .filter(Boolean)
+        .join(", ")
+    : "";
+  return [day, kind, entry.summary].filter(Boolean).join(" · ");
+}
+
+/* What the owner knows about the person on the drawer's number: the caller
+notes (editable; agents read them), the latest history, and the latest AI
+call's summary and script. Shown under the dial card in both modes, and
+built to be reused elsewhere.
+
+personaName is set in "AI calls" mode, where the notes go to that agent.
+lead is the lead the drawer was opened from, preferred over the latest one
+in leads. */
+export default function AboutPerson({
+  workspaceId,
+  phone,
+  showScript = true,
+  personaName,
+  leads,
+  lead,
+  onHistory,
+  onSaved,
+}) {
+  const [contact, setContact] = useState(undefined);
+  const [entries, setEntries] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [notes, setNotes] = useState("");
+  const [noteState, setNoteState] = useState({ saving: false, error: "" });
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ name: "", notes: "" });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const headers = { "X-Workspace-Id": workspaceId };
+    const read = async (url) => {
+      const response = await apiFetch(url, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error();
+      return response.json();
+    };
+    // The number changes on every key while it is typed.
+    const timer = setTimeout(async () => {
+      try {
+        const [contacts, timeline] = await Promise.all([
+          read("/contacts"),
+          read(`/contacts/${encodeURIComponent(phone)}/timeline?limit=3`),
+        ]);
+        if (controller.signal.aborted) return;
+        const found = findContact(contacts, phone);
+        setContact(found);
+        setNotes(found?.notes || "");
+        setEntries(timeline.entries || []);
+      } catch {
+        if (!controller.signal.aborted)
+          setLoadError("Could not load what we know about this number.");
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [workspaceId, phone]);
+
+  const save = async (fields) => {
+    const response = await apiFetch(
+      fields.id ? `/contacts/${fields.id}` : "/contacts",
+      {
+        method: fields.id ? "PUT" : "POST",
+        headers: {
+          "X-Workspace-Id": workspaceId,
+          "Content-Type": "application/json",
+        },
+        // PUT replaces every field, and rejects a null one.
+        body: JSON.stringify({
+          name: fields.name || "",
+          phone,
+          company: fields.company || "",
+          email: fields.email || "",
+          notes: fields.notes || "",
+        }),
+      },
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok)
+      throw new Error(
+        data.error || "Could not save the note. Please try again.",
+      );
+    setContact(data);
+    setNotes(data.notes || "");
+    onSaved?.();
+    return data;
+  };
+
+  const saveNotes = async () => {
+    if (!contact || notes === (contact.notes || "") || noteState.saving) return;
+    setNoteState({ saving: true, error: "" });
+    try {
+      await save({ ...contact, notes });
+      setNoteState({ saving: false, error: "" });
+    } catch (err) {
+      setNoteState({ saving: false, error: err.message });
+    }
+  };
+
+  const addNote = async (event) => {
+    event.preventDefault();
+    if (noteState.saving) return;
+    setNoteState({ saving: true, error: "" });
+    try {
+      await save({ name: form.name.trim(), notes: form.notes });
+      setAdding(false);
+      setNoteState({ saving: false, error: "" });
+    } catch (err) {
+      setNoteState({ saving: false, error: err.message });
+    }
+  };
+
+  const record = lead || latestAiCall(leads, phone);
+  const speaker = record?.agentPersonaName;
+  const callerId = record && callerIdNote(record);
+  const loading = contact === undefined && !loadError;
+  return (
+    <section className="card about-person" aria-label="About this person">
+      <h3>
+        About {contact?.name || "this number"}
+        {contact?.company && (
+          <span className="about-sub"> · {contact.company}</span>
+        )}
+      </h3>
+      {loadError && (
+        <p className="contact-form-error" role="alert">
+          {loadError}
+        </p>
+      )}
+      {loading && <p className="about-muted">Loading…</p>}
+      {contact && (
+        <label className="about-notes">
+          <span className="about-label">
+            {personaName
+              ? `Caller notes · ${personaName} gets these`
+              : "Caller notes · yours, kept for every call"}
+          </span>
+          <textarea
+            maxLength={MAX_NOTES}
+            rows={3}
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            onBlur={saveNotes}
+            placeholder="What every call should know about them"
+          />
+          <small className="about-muted">
+            {noteState.saving ? "Saving…" : "Saved when you click away."}
+          </small>
+        </label>
+      )}
+      {entries?.length > 0 && (
+        <>
+          <span className="about-label">Latest</span>
+          <ul className="about-latest">
+            {entries.map((entry) => (
+              <li key={`${entry.kind}-${entry.id}`}>{entryLine(entry)}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {entries?.length === 0 && (
+        <p className="about-muted">No history for this number</p>
+      )}
+      {contact === null &&
+        (adding ? (
+          <form className="about-add" onSubmit={addNote}>
+            <label>
+              Name
+              <input
+                required
+                autoFocus
+                maxLength={120}
+                value={form.name}
+                onChange={(event) =>
+                  setForm({ ...form, name: event.target.value })
+                }
+                placeholder="Full name"
+              />
+            </label>
+            <label>
+              Note
+              <textarea
+                maxLength={MAX_NOTES}
+                rows={3}
+                value={form.notes}
+                onChange={(event) =>
+                  setForm({ ...form, notes: event.target.value })
+                }
+                placeholder="What every call should know about them"
+              />
+            </label>
+            <div className="about-actions">
+              <button
+                className="button button-green"
+                disabled={noteState.saving || !form.name.trim()}
+              >
+                {noteState.saving ? "Saving…" : "Save note"}
+              </button>
+              <button
+                type="button"
+                className="button button-light"
+                disabled={noteState.saving}
+                onClick={() => setAdding(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="button button-light about-add-open"
+            onClick={() => setAdding(true)}
+          >
+            Add a note
+          </button>
+        ))}
+      {noteState.error && (
+        <p className="contact-form-error" role="alert">
+          {noteState.error}
+        </p>
+      )}
+      {showScript && record && (
+        // Open when the drawer came from this lead: it is the callback's
+        // preparation.
+        <details className="about-script" open={record === lead}>
+          <summary>
+            {speaker
+              ? `Summary and script from ${speaker}'s call`
+              : "Summary and script from the last AI call"}
+          </summary>
+          {record.callbackPromise && <p>Promised: {record.callbackPromise}</p>}
+          {callerId && <p>{callerId}</p>}
+          {record.summary && <p>{record.summary}</p>}
+          <Script lead={record} fallback />
+        </details>
+      )}
+      {onHistory && (
+        <div className="about-actions">
+          <button
+            type="button"
+            className="button button-light"
+            onClick={() => onHistory(phone)}
+          >
+            <History size={14} /> Full timeline
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

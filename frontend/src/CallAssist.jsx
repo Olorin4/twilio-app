@@ -43,7 +43,9 @@ export async function createCallIntent(workspace, fields) {
   return (await response.json()).id;
 }
 
-async function readEvents(response, receive) {
+// Reads an SSE response, handing each data event to receive; stops (and
+// returns true) once receive says the stream has nothing more to give.
+export async function readEvents(response, receive) {
   if (!response.ok || !response.body)
     throw new Error("Live connection unavailable.");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

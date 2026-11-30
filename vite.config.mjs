@@ -9,6 +9,7 @@ export default defineConfig({
         "/token",
         "/leads",
         "/call-assist",
+        "/ai-calls",
         "/call-logs",
         "/activity-counts",
         "/activity-views",

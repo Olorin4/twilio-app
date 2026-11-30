@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Bot,
   Check,
   ChevronDown,
   History,
@@ -75,7 +76,15 @@ export function Script({ lead, fallback = false }) {
   );
 }
 
-function LeadCard({ lead, timeZone, canCall, onCall, onStatus, onHistory }) {
+function LeadCard({
+  lead,
+  timeZone,
+  canCall,
+  onCall,
+  onAiCall,
+  onStatus,
+  onHistory,
+}) {
   const [open, setOpen] = useState(false);
   const target = callbackTarget(lead);
   const historyPhone = historyTarget(lead);
@@ -157,6 +166,18 @@ function LeadCard({ lead, timeZone, canCall, onCall, onStatus, onHistory }) {
           <PhoneOutgoing size={14} />
           {target ? `Call back ${target}` : "No callback number"}
         </button>
+        {onAiCall && target && (
+          <button
+            className="button button-light"
+            disabled={!canCall}
+            title={
+              canCall ? `AI call ${target}` : "Finish the current call first"
+            }
+            onClick={() => onAiCall(target, lead)}
+          >
+            <Bot size={14} /> AI call…
+          </button>
+        )}
         {onHistory && isTimelinePhone(historyPhone) && (
           <button
             className="button button-light"
@@ -200,6 +221,7 @@ export default function Leads({
   timeZone,
   canCall,
   onCall,
+  onAiCall,
   onStatus,
   onHistory,
 }) {
@@ -246,6 +268,7 @@ export default function Leads({
               timeZone={timeZone}
               canCall={canCall}
               onCall={onCall}
+              onAiCall={onAiCall}
               onStatus={onStatus}
               onHistory={onHistory}
             />

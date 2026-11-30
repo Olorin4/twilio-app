@@ -1,0 +1,229 @@
+import React, { useEffect, useRef, useState } from "react";
+import { PhoneOff, Send } from "lucide-react";
+import { apiFetch } from "./api";
+import { readEvents } from "./CallAssist";
+import { clock, outcomeLabel, transcriptLines } from "./aiCall.mjs";
+
+const MAX_NOTE = 1000;
+const scope = (workspaceId) => ({ "X-Workspace-Id": workspaceId });
+
+/* The AI call's state from GET /ai-calls/:sid and its event stream (the
+same framing as Live Assist). Stops once the call has ended and its outcome
+is known; reconnects otherwise. */
+function useAiCall(workspaceId, callSid) {
+  const [data, setData] = useState(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const path = `/ai-calls/${callSid}`;
+    const options = { headers: scope(workspaceId), signal: controller.signal };
+    let retry;
+    const receive = (next) => {
+      if (!controller.signal.aborted) setData(next);
+      return next.status === "ended" && !!next.outcome;
+    };
+    async function connect() {
+      try {
+        const response = await apiFetch(path, options);
+        if (response.status === 404) return setMissing(true);
+        if (!response.ok) throw new Error();
+        if (receive(await response.json())) return undefined;
+        const events = await apiFetch(`${path}/events`, options);
+        if (await readEvents(events, receive)) return undefined;
+      } catch {
+        // Keep the last state on screen while reconnecting.
+      }
+      if (!controller.signal.aborted) retry = setTimeout(connect, 1200);
+      return undefined;
+    }
+    connect();
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, [workspaceId, callSid]);
+  return { data, missing };
+}
+
+async function post(workspaceId, url, body) {
+  const response = await apiFetch(url, {
+    method: "POST",
+    headers: { ...scope(workspaceId), "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  if (response.ok) return;
+  const data = await response.json().catch(() => ({}));
+  throw new Error(data.error || "Something went wrong. Please try again.");
+}
+
+/* The drawer's view while an AI call runs, in the dial card's place: who is
+calling whom and for how long, the running transcript, the brief, a note to
+the agent (the person doesn't hear it) and End call. Once the call ends it
+shows the outcome and Done. */
+export default function AiCallLive({
+  workspaceId,
+  callSid,
+  personaName,
+  personName,
+  brief,
+  onDone,
+}) {
+  const { data, missing } = useAiCall(workspaceId, callSid);
+  const status = missing ? "ended" : data?.status || "ringing";
+  const ended = status === "ended";
+  const [now, setNow] = useState(Date.now());
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const transcriptRef = useRef(null);
+
+  // The clock stops when the call ends.
+  useEffect(() => {
+    if (ended) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ended]);
+
+  const lines = transcriptLines(
+    data?.transcript,
+    personaName,
+    data?.personName || personName,
+  );
+  useEffect(() => {
+    const element = transcriptRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [lines.length]);
+
+  const started = data?.startedAt ? new Date(data.startedAt).getTime() : null;
+  const elapsed = started ? clock((now - started) / 1000) : clock(0);
+  const person = data?.personName || personName || data?.to || "them";
+  const persona = personaName || "The agent";
+  const result = missing ? "Call ended" : outcomeLabel(data?.outcome);
+
+  const send = async (event) => {
+    event.preventDefault();
+    const text = note.trim();
+    if (!text || sending || status !== "live") return;
+    setSending(true);
+    setFeedback(null);
+    try {
+      await post(workspaceId, `/ai-calls/${callSid}/notes`, { text });
+      setNote("");
+      setFeedback({ ok: true, text: `Sent to ${persona}.` });
+    } catch (err) {
+      setFeedback({ ok: false, text: err.message });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const end = async () => {
+    if (ending || ended) return;
+    setEnding(true);
+    setFeedback(null);
+    try {
+      await post(workspaceId, `/ai-calls/${callSid}/end`);
+    } catch (err) {
+      setFeedback({ ok: false, text: err.message });
+      setEnding(false);
+    }
+  };
+
+  return (
+    <section className="ai-live" aria-label="AI call">
+      <div className="card ai-live-card">
+        <h3 className="ai-live-title">
+          {!ended && <span className="live-dot" />}
+          {persona} {ended ? "called" : "is calling"} {person} · {elapsed}
+        </h3>
+        <p className="about-muted" role="status">
+          {missing
+            ? "This call can no longer be found."
+            : ended
+              ? `Ended · ${result}`
+              : status === "live"
+                ? "Live"
+                : "Ringing…"}
+        </p>
+        <span className="about-label">Live transcript</span>
+        <ol className="ai-transcript" ref={transcriptRef} aria-live="polite">
+          {lines.length === 0 && (
+            <li className="about-muted">
+              {ended ? "Nothing was said." : "Waiting for them to answer…"}
+            </li>
+          )}
+          {lines.map((line, index) => (
+            <li key={index}>
+              <strong>{line.who}:</strong> {line.text}
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div className="card ai-live-card">
+        <span className="about-label">Brief</span>
+        <p className="ai-brief-text">
+          {data?.brief || brief || "No brief for this call."}
+        </p>
+      </div>
+      <div className="card ai-live-card">
+        {ended ? (
+          <div className="ai-live-actions">
+            <strong>{result}</strong>
+            <button
+              type="button"
+              className="button button-green"
+              onClick={onDone}
+            >
+              Done
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={send}>
+            <label className="about-label" htmlFor="ai-note">
+              Note to {persona} · they don&apos;t hear this
+            </label>
+            <textarea
+              id="ai-note"
+              className="ai-note"
+              rows={2}
+              maxLength={MAX_NOTE}
+              value={note}
+              disabled={status !== "live"}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder={
+                status === "live"
+                  ? `Tell ${persona} what to ask or say next`
+                  : "You can send notes once they answer."
+              }
+            />
+            <div className="ai-live-actions">
+              <button
+                className="button button-green"
+                disabled={status !== "live" || sending || !note.trim()}
+              >
+                <Send size={14} /> {sending ? "Sending…" : "Send"}
+              </button>
+              <button
+                type="button"
+                className="hangup-button ai-end"
+                disabled={ending}
+                onClick={end}
+              >
+                <PhoneOff size={15} /> {ending ? "Ending…" : "End call"}
+              </button>
+            </div>
+          </form>
+        )}
+        {feedback && (
+          <p
+            className={feedback.ok ? "sms-success" : "contact-form-error"}
+            role={feedback.ok ? "status" : "alert"}
+          >
+            {feedback.text}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}

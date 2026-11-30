@@ -2243,3 +2243,223 @@ html {
 .history-action { white-space: nowrap; }
 .settings-block fieldset.agent-group { display: grid; gap: 12px; margin: 0; padding: 14px 16px 16px; border: 1px solid #dfe6dd; border-radius: 8px; min-width: 0; }
 .settings-block fieldset.agent-group legend { padding: 0 6px; color: #2f4b37; font-size: 13px; font-weight: 700; }
+
+/* Phone drawer: the "I call" / "AI calls" switch, AI calls mode, About this
+person and the live AI call. The brief has the keypad's exact size (four
+58px rows, three 8px gaps, the same margins), so the two modes line up. */
+.dial-mode {
+  display: flex;
+  border: 1px solid #dfe7dd;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 18px;
+}
+.dial-mode button {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  background: #fbfcfa;
+  color: #4d6253;
+  font-size: 12px;
+  font-weight: 700;
+}
+.dial-mode button[aria-pressed="true"] {
+  background: #315c3e;
+  color: #fff;
+}
+.dial-mode button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.dial-card-ai .dial-field + .dial-field {
+  margin-top: 16px;
+}
+.dial-ai-notice {
+  display: block;
+}
+.dial-brief {
+  display: flex;
+  flex-direction: column;
+  height: 256px;
+  margin: 17px 0 18px;
+  padding: 12px;
+  border: 1px solid #dfe7dd;
+  border-radius: 8px;
+  background: #fbfcfa;
+}
+.dial-brief:focus-within {
+  border-color: #9bbd91;
+  box-shadow: 0 0 0 3px #edf5ea;
+}
+.dial-brief label {
+  color: #617467;
+  font-size: 12px;
+  font-weight: 700;
+}
+.dial-brief textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 10px 0;
+}
+.dial-brief small {
+  font-size: 10px;
+  color: #718475;
+}
+.dial-ai-reason {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #617467;
+}
+.dial-ai-blocked {
+  color: #8a5a1c;
+}
+
+.about-person {
+  padding: 14px 16px;
+  border-left: 4px solid #315c3e;
+  font-size: 13px;
+}
+.about-person h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.about-sub,
+.about-muted {
+  color: #6c7a6f;
+  font-size: 12px;
+  font-weight: 400;
+}
+.about-person p,
+.ai-live-card p {
+  margin: 6px 0 0;
+}
+.about-label {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 9px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: #93a096;
+  font-weight: 700;
+}
+.about-notes {
+  display: block;
+}
+.about-notes textarea,
+.about-add textarea,
+.about-add input,
+.ai-note {
+  display: block;
+  width: 100%;
+  border: 1px solid #dfe7dd;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.about-notes textarea {
+  min-height: 84px;
+  resize: vertical;
+  background: #fffbe8;
+  border-color: #eadfa8;
+}
+.about-latest {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: #617467;
+  overflow-wrap: anywhere;
+}
+.about-script summary {
+  margin-top: 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+.about-add {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.about-add label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.about-add-open {
+  margin-top: 10px;
+}
+.about-actions,
+.ai-live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ai-live {
+  display: grid;
+  gap: 12px;
+}
+.ai-live-card {
+  padding: 14px 16px;
+  font-size: 13px;
+}
+.about-person .button-green:disabled,
+.ai-live-card .button-green:disabled {
+  background: #315c3e;
+  color: #fff;
+  opacity: 0.45;
+}
+.ai-live-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+.ai-live-title .live-dot {
+  display: inline-block;
+  flex: none;
+}
+.ai-transcript {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 18rem;
+  overflow: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ai-brief-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-note {
+  resize: vertical;
+}
+.ai-live-actions .ai-end {
+  width: auto;
+  padding: 10px 14px;
+}
+.timeline-ai-call {
+  margin-left: auto;
+  margin-right: 8px;
+}

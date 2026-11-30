@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookUser,
+  Bot,
   History,
   Mail,
   Pencil,
@@ -35,7 +36,7 @@ async function request(url, options) {
   return data;
 }
 
-export default function Contacts({ onDial, onHistory }) {
+export default function Contacts({ onDial, onAiCall, onHistory }) {
   const [contacts, setContacts] = useState([]);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -215,6 +216,16 @@ export default function Contacts({ onDial, onHistory }) {
                   >
                     <Phone size={15} />
                   </button>
+                  {onAiCall && (
+                    <button
+                      className="quick-call"
+                      aria-label={`AI call ${contact.name}`}
+                      title="AI call…"
+                      onClick={() => onAiCall(contact.phone)}
+                    >
+                      <Bot size={15} />
+                    </button>
+                  )}
                   {onHistory && isTimelinePhone(contact.phone) && (
                     <button
                       className="quick-call"
@@ -345,7 +356,7 @@ export default function Contacts({ onDial, onHistory }) {
                   />
                 </label>
                 <label className="contact-notes">
-                  Notes
+                  Notes · AI agents read these
                   <textarea
                     maxLength={2000}
                     rows={3}
