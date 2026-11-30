@@ -458,21 +458,33 @@ Inbound rules:
 - Memory is given only for STIR/SHAKEN A-attested callers, so a spoofed number
   cannot feed text into the prompt.
 - Returning prospects (saved contacts with an open Outreach deal) reach Jack.
-- Shared numbers get no notes and no Outreach part.
+- Shared numbers: when several saved contacts have the number, the agent gets
+  no caller notes. The Outreach part is left out only when Outreach itself
+  finds several people on the number.
 
 Each night at 03:00 Eastern the app refreshes the stored outreach stage of
 the people Jack may meet, so a call within a day starts from current data.
+After an inbound agent call, the stored copy is refreshed only for a saved
+contact or a number that already has one.
+
+Outreach is asked only for the workspace in `OUTREACH_INTAKE_WORKSPACE_ID`
+(Iron Wing). When that is not set, memory runs without the Outreach part, and
+nothing says so.
 
 #### Go-live
 
 The order matters:
 
 1. Deploy Outreach with `SALES_CONTEXT_TOKEN` and `SALES_CONTEXT_SIGNING_SECRET` set.
-2. Run `npm run migrate:memory` against production (additive, safe to rerun;
-   only when the owner says so). The deploy check refuses to deploy without it
-   and without `npm run migrate:outbound-ai-calls`.
-3. Deploy twilio-app with `MEMORY_ENABLED=false` and the `OUTREACH_CONTEXT_*`
-   values set.
+2. Run `npm run migrate:memory` against production BEFORE the code is deployed
+   (additive, safe to rerun; only when the owner says so). Without it, every
+   outbound AI call fails after dialing: the person's phone rings, then stops.
+   The deploy check refuses to deploy without it and without
+   `npm run migrate:outbound-ai-calls`, but deploys are still done by hand, so
+   check it yourself.
+3. Deploy twilio-app with `MEMORY_ENABLED=false`, the `OUTREACH_CONTEXT_*`
+   values and `OUTREACH_INTAKE_WORKSPACE_ID` set. Without
+   `OUTREACH_INTAKE_WORKSPACE_ID`, Outreach memory is silently off.
 4. Run `npm run outreach-context:backfill`.
 5. Set `MEMORY_ENABLED=true` and restart.
 6. Place a test call to 5160 from a number that has history and check that
@@ -481,7 +493,9 @@ The order matters:
 #### Rollback
 
 Set `MEMORY_ENABLED=false` and restart. No history is given to the agents and
-Main routes as in Phase 3a. The migration stays in place; it is additive.
+Main routes as in Phase 3a. The drawer's Outreach section keeps working (it
+does not depend on `MEMORY_ENABLED`). The migration stays in place; it is
+additive.
 
 ### Contact timeline and screen pop
 
