@@ -112,6 +112,27 @@ test("listOpenOutboundCalls reads one workspace's unfinished calls from the last
   expect(params).toEqual([ws]);
 });
 
+// Two contacts may share a number. Every lookup picks the same one, in the
+// order the Contacts list shows them, so the drawer and the agent agree.
+test("findContact picks a number's contact in the Contacts list order", async () => {
+  pool.query.mockResolvedValue({ rows: [{ name: "Ann", notes: "n" }] });
+  expect(await store.findContact(ws, "+15551230009")).toEqual({
+    name: "Ann",
+    notes: "n",
+  });
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/ORDER BY lower\(name\), id\s+LIMIT 1/);
+  expect(params).toEqual([ws, "+15551230009"]);
+});
+
+test("listOpenOutboundCalls names the person in the same contact order", async () => {
+  pool.query.mockResolvedValue({ rows: [] });
+  await store.listOpenOutboundCalls(ws);
+  expect(pool.query.mock.calls[0][0]).toMatch(
+    /ORDER BY lower\(pc\.name\), pc\.id LIMIT 1/,
+  );
+});
+
 test("listCalls hides calls still in progress and reports stale ones as failed", async () => {
   pool.query.mockResolvedValue({ rows: [{ call_sid: sid }] });
   expect(await store.listCalls(ws, ownerScope)).toEqual([{ call_sid: sid }]);

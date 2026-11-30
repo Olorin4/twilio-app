@@ -176,7 +176,7 @@ async function listOpenOutboundCalls(workspaceId) {
        c.started_at, p.persona_name,
        (SELECT pc.name FROM phone_contacts pc
          WHERE pc.workspace_id = c.workspace_id AND pc.phone = c.from_number
-         ORDER BY lower(pc.name) LIMIT 1) AS person_name
+         ORDER BY lower(pc.name), pc.id LIMIT 1) AS person_name
      FROM receptionist_calls c
      LEFT JOIN agent_profiles p
        ON p.id = c.agent_profile_id AND p.workspace_id = c.workspace_id
@@ -213,10 +213,13 @@ async function numberOfConnection(workspaceId, connectionId) {
 }
 
 // The saved contact for a number in this workspace, for the agent's notes.
+// Two contacts may share a number; the first in the Contacts list's order
+// wins, the same one every lookup of a number picks.
 async function findContact(workspaceId, phone) {
   const result = await pool.query(
     `SELECT name, notes FROM phone_contacts
-     WHERE workspace_id = $1 AND phone = $2 LIMIT 1`,
+     WHERE workspace_id = $1 AND phone = $2
+     ORDER BY lower(name), id LIMIT 1`,
     [workspaceId, phone],
   );
   return result.rows[0] || null;
