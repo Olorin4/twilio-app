@@ -35,6 +35,9 @@ const OUTCOMES = [
   "not_support",
   "prospect",
   "spam",
+  "not_interested",
+  "voicemail",
+  "no_answer",
   "abandoned",
   "failed",
 ];

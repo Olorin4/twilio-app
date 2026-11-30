@@ -864,3 +864,41 @@ describe("the call's agent profile", () => {
     expect(() => createAgent({ client: fakeClient([]), config })).toThrow();
   });
 });
+
+describe("outbound direction", () => {
+  const outbound = { ...JACK, outboundInstructions: "You are calling out." };
+
+  test("request params use the outbound system and tools", () => {
+    const params = requestParams(config, outbound, "outbound");
+    expect(params.system).toEqual(buildSystem(outbound, "outbound"));
+    expect(params.system[0].text).toContain("You are calling out.");
+    const endCall = params.tools.find((tool) => tool.name === "end_call");
+    expect(endCall.input_schema.properties.follow_up).toBeDefined();
+  });
+
+  test("end_call stores follow_up as the callback promise", async () => {
+    const client = fakeClient([
+      {
+        tools: [
+          {
+            id: "t1",
+            name: "end_call",
+            input: {
+              outcome: "not_interested",
+              follow_up: "",
+              goodbye: "Bye.",
+            },
+          },
+        ],
+        stop: "tool_use",
+      },
+    ]);
+    const r = await createAgent({
+      profile: outbound,
+      client,
+      config,
+      direction: "outbound",
+    }).runTurn(history, { onText() {} });
+    expect(r.end).toEqual({ outcome: "not_interested", callbackPromise: "" });
+  });
+});

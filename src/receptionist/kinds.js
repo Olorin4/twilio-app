@@ -47,7 +47,11 @@ function check(kind) {
   return kind;
 }
 
-const outcomesFor = (kind) => [...OUTCOMES[check(kind)].list];
+// An outbound call can also end with the person declining.
+const outcomesFor = (kind, direction = "inbound") => [
+  ...OUTCOMES[check(kind)].list,
+  ...(direction === "outbound" ? ["not_interested"] : []),
+];
 
 // Never throws: the fixed lines are spoken when something has gone wrong.
 const callbackPerson = (kind) =>
@@ -80,6 +84,38 @@ const GOODBYE_EXAMPLE = {
   support:
     '"Thanks, Mike. Someone from our team will call you back shortly. Have a good day."',
 };
+
+// Outbound: the agent made the call, so there is no callback to promise.
+// follow_up is stored in callback_promise.
+function outboundEndCall(kind) {
+  return {
+    name: "end_call",
+    description:
+      "End the phone call when the brief is covered or the person wants to stop. The text in the goodbye field is spoken to the person, then the line is closed.",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        outcome: {
+          type: "string",
+          enum: outcomesFor(kind, "outbound"),
+          description: `${OUTCOMES[kind].description} not_interested: the person does not want what you called about.`,
+        },
+        follow_up: {
+          type: "string",
+          description: "What you told them about next steps; empty if nothing",
+        },
+        goodbye: {
+          type: "string",
+          description:
+            "Your closing words, spoken to the person exactly as written. One or two short sentences.",
+        },
+      },
+      required: ["outcome", "follow_up", "goodbye"],
+      additionalProperties: false,
+    },
+  };
+}
 
 function endCall(kind, offerIntake) {
   return {
@@ -131,9 +167,10 @@ function endCall(kind, offerIntake) {
 }
 
 // Fresh objects on every call, so no caller can change another's tools.
-function toolsFor(kind, offerIntake = false) {
+function toolsFor(kind, offerIntake = false, direction = "inbound") {
   check(kind);
   const tools = kind === "support" ? [] : [structuredClone(LOOKUP_CARRIER)];
+  if (direction === "outbound") return [...tools, outboundEndCall(kind)];
   return [...tools, endCall(kind, kind === "receptionist" && offerIntake)];
 }
 

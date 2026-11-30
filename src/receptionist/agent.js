@@ -31,6 +31,7 @@ function alreadySaid(goodbye, spoken) {
   const repeated = wanted.filter((word) => heard.has(word)).length;
   return repeated / wanted.length > 0.5;
 }
+const textOf = (value) => (typeof value === "string" ? value : "");
 const MAX_REQUESTS_PER_TURN = 4;
 // A request is given up on when the stream goes quiet for this long, or when
 // it has run this long in total. Either way the caller hears the fallback
@@ -46,14 +47,18 @@ const isHaiku = (model) => model.startsWith("claude-haiku");
 // The request fields that depend on the configured model and the call's
 // agent profile. Without a profile this throws: no call is answered as a
 // default agent.
-function requestParams(config, profile) {
+function requestParams(config, profile, direction = "inbound") {
   const model = config.liveModel;
   const params = {
     model,
     max_tokens: 4096,
     output_config: { effort: config.liveEffort },
-    system: buildSystem(profile),
-    tools: toolsFor(profile.kind, usesIronWingOffer(profile)),
+    system: buildSystem(profile, direction),
+    tools: toolsFor(
+      profile.kind,
+      direction === "inbound" && usesIronWingOffer(profile),
+      direction,
+    ),
   };
   if (config.liveThinking === "off") {
     // Opus cannot run without thinking; lower effort is its only control.
@@ -95,10 +100,16 @@ const withoutThinking = (messages) =>
       (message) => !Array.isArray(message.content) || message.content.length,
     );
 
-function createAgent({ client, config, profile, lookup = lookupCarrier }) {
+function createAgent({
+  client,
+  config,
+  profile,
+  direction = "inbound",
+  lookup = lookupCarrier,
+}) {
   // Built once, from the profile as it was read when the call started.
-  const params = requestParams(config, profile);
-  const outcomes = outcomesFor(profile.kind);
+  const params = requestParams(config, profile, direction);
+  const outcomes = outcomesFor(profile.kind, direction);
   const surface = params.betas ? client.beta.messages : client.messages;
   // Tokens used by every request this agent makes, for the cost of the call.
   const usage = [];
@@ -193,6 +204,7 @@ function createAgent({ client, config, profile, lookup = lookupCarrier }) {
       const {
         outcome,
         callback_promise,
+        follow_up,
         goodbye,
         offer_callback_requested,
         offer_callback_number,
@@ -213,8 +225,9 @@ function createAgent({ client, config, profile, lookup = lookupCarrier }) {
               ? offer_callback_number
               : "",
         }),
-        callbackPromise:
-          typeof callback_promise === "string" ? callback_promise : "",
+        callbackPromise: textOf(
+          direction === "outbound" ? follow_up : callback_promise,
+        ),
       };
       return { ended: true };
     }
