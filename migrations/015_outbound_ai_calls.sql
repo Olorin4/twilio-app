@@ -13,7 +13,8 @@ ALTER TABLE receptionist_calls
 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                 WHERE conname = 'receptionist_calls_direction_check') THEN
+                 WHERE conname = 'receptionist_calls_direction_check'
+                   AND connamespace = current_schema()::regnamespace) THEN
     ALTER TABLE receptionist_calls ADD CONSTRAINT receptionist_calls_direction_check
       CHECK (direction IN ('inbound', 'outbound'));
   END IF;
@@ -37,7 +38,8 @@ ALTER TABLE agent_profiles
 
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint
-                 WHERE conname = 'agent_profiles_outbound_ai_disclosure_check') THEN
+                 WHERE conname = 'agent_profiles_outbound_ai_disclosure_check'
+                   AND connamespace = current_schema()::regnamespace) THEN
     ALTER TABLE agent_profiles ADD CONSTRAINT agent_profiles_outbound_ai_disclosure_check
       CHECK (outbound_ai_disclosure IN ('when_asked', 'in_greeting'));
   END IF;

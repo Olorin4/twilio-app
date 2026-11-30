@@ -54,7 +54,8 @@ suite("Agent profiles schema against PostgreSQL", () => {
     await pool.query(`
       DROP TABLE IF EXISTS agent_profile_revisions, receptionist_calls,
         connection_numbers, agent_profiles, provider_connections,
-        workspaces CASCADE;
+        workspaces, app_users CASCADE;
+      CREATE TABLE app_users (id uuid PRIMARY KEY);
       CREATE TABLE workspaces (id uuid PRIMARY KEY, name text);
       CREATE TABLE provider_connections (
         id uuid PRIMARY KEY, workspace_id uuid);
@@ -64,6 +65,7 @@ suite("Agent profiles schema against PostgreSQL", () => {
     await pool.query(sql("007_receptionist_calls.sql"));
     await pool.query(sql("013_agent_profiles.sql"));
     await pool.query(sql("013_agent_profiles.sql"));
+    await pool.query(sql("015_outbound_ai_calls.sql"));
     await pool.query(
       "INSERT INTO workspaces (id, name) VALUES ($1, 'a'), ($2, 'b')",
       [workspace, otherWorkspace],
@@ -228,5 +230,44 @@ suite("Agent profiles schema against PostgreSQL", () => {
       ),
     ).toBe("23514");
     await pool.query("DELETE FROM agent_profiles WHERE id = $1", [id]);
+  });
+
+  test("outbound fields are saved and recorded in the revision", async () => {
+    const {
+      updateProfile,
+      listRevisions,
+      getProfile,
+    } = require("../src/agentProfiles");
+    const [{ id }] = (
+      await pool.query(
+        "SELECT id FROM agent_profiles WHERE workspace_id = $1 AND is_default",
+        [workspace],
+      )
+    ).rows;
+    const updated = await updateProfile(
+      workspace,
+      id,
+      {
+        sharedInstructions: "Be brief.",
+        outboundInstructions: "Follow up politely.",
+        outboundAiDisclosure: "when_asked",
+      },
+      "operator",
+    );
+    expect(updated).toMatchObject({
+      sharedInstructions: "Be brief.",
+      outboundInstructions: "Follow up politely.",
+      outboundAiDisclosure: "when_asked",
+    });
+    expect(await getProfile(id)).toMatchObject({
+      sharedInstructions: "Be brief.",
+      outboundAiDisclosure: "when_asked",
+    });
+    const [latest] = await listRevisions(workspace, id);
+    expect(latest.fields).toMatchObject({
+      sharedInstructions: "Be brief.",
+      outboundInstructions: "Follow up politely.",
+      outboundAiDisclosure: "when_asked",
+    });
   });
 });

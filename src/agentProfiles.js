@@ -27,6 +27,9 @@ const FIELDS = [
   ["dailyLimit", "daily_limit", "daily_limit"],
   ["enabled", "enabled", "enabled"],
   ["aiDisclosure", "ai_disclosure", "ai_disclosure"],
+  ["sharedInstructions", "shared_instructions", "shared_instructions"],
+  ["outboundInstructions", "outbound_instructions", "outbound_instructions"],
+  ["outboundAiDisclosure", "outbound_ai_disclosure", "outbound_ai_disclosure"],
 ];
 // How the agent tells callers it is an AI. It always says so when asked;
 // "in_greeting" also says so in the greeting. There is deliberately no
@@ -34,7 +37,13 @@ const FIELDS = [
 const DISCLOSURES = ["when_asked", "in_greeting"];
 const REQUIRED_ON_CREATE = ["name", "personaName", "companyName", "greeting"];
 const SHORT = { name: 120, personaName: 120, companyName: 120, voice: 64 };
-const LONG = { greeting: 500, instructions: 20000, knowledge: 60000 };
+const LONG = {
+  greeting: 500,
+  instructions: 20000,
+  knowledge: 60000,
+  sharedInstructions: 20000,
+  outboundInstructions: 20000,
+};
 
 const fail = (reason) => new Error(`${INVALID}: ${reason}.`);
 
@@ -73,6 +82,10 @@ function validateFields(fields = {}) {
       if (!DISCLOSURES.includes(value))
         throw fail("AI disclosure must be when_asked or in_greeting");
       out.aiDisclosure = value;
+    } else if (camel === "outboundAiDisclosure") {
+      if (!DISCLOSURES.includes(value))
+        throw fail("outbound AI disclosure must be when_asked or in_greeting");
+      out.outboundAiDisclosure = value;
     } else if (camel === "voice") {
       const voice = value === null ? "" : String(value).trim();
       if (voice.length > SHORT.voice) throw fail("voice is too long");
@@ -86,7 +99,7 @@ function validateFields(fields = {}) {
         out[camel] = text;
       } else {
         if (value.length > LONG[camel])
-          throw fail(`${camel} is longer than ${LONG[camel]} characters`);
+          throw fail(`${camel} is too long (over ${LONG[camel]} characters)`);
         if (camel === "greeting" && !value.trim())
           throw fail("greeting is required");
         out[camel] = value;
@@ -113,6 +126,9 @@ function toProfile(row) {
     enabled: row.enabled,
     isDefault: row.is_default,
     aiDisclosure: row.ai_disclosure || "when_asked",
+    sharedInstructions: row.shared_instructions || "",
+    outboundInstructions: row.outbound_instructions || "",
+    outboundAiDisclosure: row.outbound_ai_disclosure || "in_greeting",
   };
 }
 
@@ -134,7 +150,8 @@ function revisionFields(row) {
 
 const COLUMNS = `id, workspace_id, kind, name, persona_name, company_name,
   greeting, instructions, knowledge, voice, alert_email, daily_limit,
-  enabled, is_default, ai_disclosure`;
+  enabled, is_default, ai_disclosure, shared_instructions,
+  outbound_instructions, outbound_ai_disclosure`;
 
 function checkId(id, what = "Agent") {
   if (!uuidPattern.test(id || "")) throw new Error(`${what} does not exist.`);
@@ -187,8 +204,9 @@ async function insertProfile(client, workspaceId, clean, savedBy, isDefault) {
     `INSERT INTO agent_profiles
        (id, workspace_id, kind, name, persona_name, company_name, greeting,
         instructions, knowledge, voice, alert_email, daily_limit, enabled,
-        is_default, ai_disclosure)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        is_default, ai_disclosure, shared_instructions, outbound_instructions,
+        outbound_ai_disclosure)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
      RETURNING ${COLUMNS}`,
     [
       id,
@@ -206,6 +224,9 @@ async function insertProfile(client, workspaceId, clean, savedBy, isDefault) {
       clean.enabled ?? true,
       isDefault,
       clean.aiDisclosure ?? "when_asked",
+      clean.sharedInstructions ?? "",
+      clean.outboundInstructions ?? "",
+      clean.outboundAiDisclosure ?? "in_greeting",
     ],
   );
   await addRevision(client, rows[0], savedBy);
@@ -344,5 +365,6 @@ module.exports = {
   listRevisions,
   restoreRevision,
   validateFields,
+  toProfile,
   seedJack,
 };

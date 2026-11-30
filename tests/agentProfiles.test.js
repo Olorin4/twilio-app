@@ -3,6 +3,7 @@ jest.mock("../src/twilioConnectionValidation", () => ({}));
 const pool = require("../src/db");
 const {
   validateFields,
+  toProfile,
   createProfile,
   updateProfile,
   setDefault,
@@ -118,6 +119,9 @@ test("every save writes a revision in the same transaction", async () => {
       "dailyLimit",
       "enabled",
       "aiDisclosure",
+      "sharedInstructions",
+      "outboundInstructions",
+      "outboundAiDisclosure",
     ].sort(),
   );
   expect(query.mock.calls[2][1][2]).toBe("operator");
@@ -285,5 +289,41 @@ describe("AI disclosure", () => {
       "owner",
     );
     expect(created.aiDisclosure).toBe("in_greeting");
+  });
+});
+
+describe("outbound profile fields", () => {
+  test("outbound instructions are capped", () => {
+    expect(() =>
+      validateFields({ outboundInstructions: "x".repeat(20001) }),
+    ).toThrow(/too long/);
+    expect(() =>
+      validateFields({ shared_instructions: "x".repeat(20001) }),
+    ).toThrow(/too long/);
+    expect(validateFields({ shared_instructions: "ok" })).toEqual({
+      sharedInstructions: "ok",
+    });
+  });
+  test("outbound disclosure accepts only the two options", () => {
+    expect(() => validateFields({ outbound_ai_disclosure: "never" })).toThrow(
+      /AI disclosure/,
+    );
+    expect(validateFields({ outbound_ai_disclosure: "when_asked" })).toEqual({
+      outboundAiDisclosure: "when_asked",
+    });
+  });
+  test("toProfile maps the columns and defaults the disclosure", () => {
+    const row = {
+      shared_instructions: "s",
+      outbound_instructions: "o",
+      outbound_ai_disclosure: "when_asked",
+    };
+    expect(toProfile(row)).toMatchObject({
+      sharedInstructions: "s",
+      outboundInstructions: "o",
+      outboundAiDisclosure: "when_asked",
+    });
+    expect(toProfile({}).outboundAiDisclosure).toBe("in_greeting");
+    expect(toProfile({}).sharedInstructions).toBe("");
   });
 });
