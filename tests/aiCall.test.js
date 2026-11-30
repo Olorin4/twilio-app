@@ -12,8 +12,9 @@ const {
   latestAiCall,
   clock,
   outcomeLabel,
+  endRetryDue,
 } = vm.runInNewContext(
-  `${source}\n({ agentLabel, findContact, startDisabledReason, transcriptLines, latestAiCall, clock, outcomeLabel })`,
+  `${source}\n({ agentLabel, findContact, startDisabledReason, transcriptLines, latestAiCall, clock, outcomeLabel, endRetryDue })`,
 );
 
 const jack = {
@@ -185,4 +186,31 @@ test("outcome labels", () => {
   expect(outcomeLabel("not_interested")).toBe("Not interested");
   expect(outcomeLabel(null)).toBe("Wrapping up…");
   expect(outcomeLabel("something_new")).toBe("Call ended");
+});
+
+// End call was accepted, but the call is still running (it was answered
+// before its session registered): End is offered again after five seconds.
+describe("endRetryDue", () => {
+  const sentAt = 1_000_000;
+  test("not before five seconds", () => {
+    expect(endRetryDue({ sentAt, now: sentAt + 4999, status: "live" })).toBe(
+      false,
+    );
+  });
+  test("after five seconds of a call still live or ringing", () => {
+    expect(endRetryDue({ sentAt, now: sentAt + 5000, status: "live" })).toBe(
+      true,
+    );
+    expect(endRetryDue({ sentAt, now: sentAt + 6000, status: "ringing" })).toBe(
+      true,
+    );
+  });
+  test("never once the call has ended, or before End was sent", () => {
+    expect(endRetryDue({ sentAt, now: sentAt + 9000, status: "ended" })).toBe(
+      false,
+    );
+    expect(endRetryDue({ sentAt: null, now: sentAt, status: "live" })).toBe(
+      false,
+    );
+  });
 });

@@ -280,9 +280,31 @@ test("sends a note to the live session", async () => {
 });
 
 test("end while ringing cancels the call", async () => {
+  update.mockResolvedValue({ status: "canceled" });
   const res = await post(`/ai-calls/${sid}/end`, {});
   expect(res.status).toBe(204);
+  expect(update).toHaveBeenCalledTimes(1);
   expect(update).toHaveBeenCalledWith({ status: "canceled" });
+});
+
+// Answered, but its session has not registered yet: cancelling a call in
+// progress does nothing, and Twilio answers with the call as it is.
+test("end just after the answer hangs up the call in progress", async () => {
+  update
+    .mockResolvedValueOnce({ status: "in-progress" })
+    .mockResolvedValueOnce({ status: "completed" });
+  const res = await post(`/ai-calls/${sid}/end`, {});
+  expect(res.status).toBe(204);
+  expect(update.mock.calls).toEqual([
+    [{ status: "canceled" }],
+    [{ status: "completed" }],
+  ]);
+});
+
+test("end of a call that already finished at Twilio sends nothing more", async () => {
+  update.mockResolvedValue({ status: "no-answer" });
+  expect((await post(`/ai-calls/${sid}/end`, {})).status).toBe(204);
+  expect(update).toHaveBeenCalledTimes(1);
 });
 
 test("end while live hangs up through the session", async () => {

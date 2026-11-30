@@ -103,3 +103,14 @@ export function outcomeLabel(outcome) {
   if (!outcome) return "Wrapping up…";
   return OUTCOMES[outcome] || "Call ended";
 }
+
+// How long End call waits for the call to end before it is offered again.
+const END_RETRY_MS = 5000;
+
+// True when End call was accepted (sentAt) but the call still runs after
+// END_RETRY_MS: an answer that came just before the session registered can
+// outlive the server's hang-up, and End must not stay disabled for good.
+export function endRetryDue({ sentAt, now, status }) {
+  if (!sentAt || status === "ended") return false;
+  return now - sentAt >= END_RETRY_MS;
+}

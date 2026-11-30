@@ -2,7 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { PhoneOff, Send } from "lucide-react";
 import { apiFetch } from "./api";
 import { readEvents } from "./CallAssist";
-import { clock, outcomeLabel, transcriptLines } from "./aiCall.mjs";
+import {
+  clock,
+  endRetryDue,
+  outcomeLabel,
+  transcriptLines,
+} from "./aiCall.mjs";
 
 const MAX_NOTE = 1000;
 const scope = (workspaceId) => ({ "X-Workspace-Id": workspaceId });
@@ -106,6 +111,8 @@ export default function AiCallLive({
   const [note, setNote] = useState("");
   const [sending, setSending] = useState(false);
   const [ending, setEnding] = useState(false);
+  // When the server accepted End call; null until then.
+  const [endSentAt, setEndSentAt] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const transcriptRef = useRef(null);
   const titleRef = useRef(null);
@@ -131,6 +138,19 @@ export default function AiCallLive({
     const element = transcriptRef.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [lines.length]);
+
+  // An End the server accepted, on a call that keeps running (answered just
+  // before its session registered): offer End call again. `now` ticks every
+  // second while the call runs.
+  useEffect(() => {
+    if (!endRetryDue({ sentAt: endSentAt, now, status })) return;
+    setEndSentAt(null);
+    setEnding(false);
+    setFeedback({
+      ok: false,
+      text: "The call is still going. Press End call again.",
+    });
+  }, [endSentAt, now, status]);
 
   const started = data?.startedAt ? new Date(data.startedAt).getTime() : null;
   const elapsed = started ? clock((now - started) / 1000) : clock(0);
@@ -161,6 +181,7 @@ export default function AiCallLive({
     setFeedback(null);
     try {
       await post(workspaceId, `/ai-calls/${callSid}/end`);
+      setEndSentAt(Date.now());
     } catch (err) {
       setFeedback({ ok: false, text: err.message });
       setEnding(false);

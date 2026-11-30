@@ -18,6 +18,14 @@ router.use(requireOwner);
 const callSidPattern = /^CA[0-9a-f]{32}$/i;
 const MAX_BRIEF = 4000;
 const MAX_NOTE = 1000;
+// Twilio call statuses after which there is nothing left to hang up.
+const FINISHED = new Set([
+  "canceled",
+  "completed",
+  "busy",
+  "no-answer",
+  "failed",
+]);
 
 const pending = new Set();
 
@@ -360,7 +368,11 @@ router.post(
           row.provider_connection_id,
         ),
       );
-      await provider.client.calls(row.call_sid).update({ status: "canceled" });
+      const call = provider.client.calls(row.call_sid);
+      const { status } = (await call.update({ status: "canceled" })) || {};
+      // Answered before its session registered: Twilio ignores a cancel on a
+      // call in progress and answers with the call as it is, so hang it up.
+      if (!FINISHED.has(status)) await call.update({ status: "completed" });
     }
     res.sendStatus(204);
   }),
