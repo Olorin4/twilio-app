@@ -19,6 +19,8 @@ const DECISION_DEADLINE_MS = 2000;
 // `profile` is the agent answering: its greeting is the welcome message and
 // its voice, when set, replaces the configured one. A call the agent places
 // passes no greeting: the person speaks first, so the relay says nothing.
+// `action` is the path (after the connection prefix) Twilio requests when
+// the session ends; a placed call has its own, which never rings anyone.
 function relayTwiml({
   token,
   connectionId,
@@ -26,12 +28,13 @@ function relayTwiml({
   baseUrl,
   profile,
   greeting = profile.greeting,
+  action = "/receptionist/ended",
 }) {
   const base = baseUrl.replace(/\/$/, "");
   const prefix = connectionId ? `/webhooks/${connectionId}` : "";
   const response = new VoiceResponse();
   const relay = response
-    .connect({ action: `${base}${prefix}/receptionist/ended` })
+    .connect({ action: `${base}${prefix}${action}` })
     .conversationRelay({
       url: `${base.replace(/^http/i, "ws")}${prefix}/receptionist/ws`,
       // Attribute order is kept so inbound TwiML stays byte-identical.
@@ -58,15 +61,34 @@ function relayTwiml({
   return response.toString();
 }
 
+// Past this, the agent answers without the caller's notes rather than wait.
+const NOTES_TIMEOUT_MS = 300;
+// The only STIR/SHAKEN verdict that proves the caller owns the number. Any
+// other caller ID can be spoofed, and the notes would then go to a stranger.
+const VERIFIED_CALLER = "TN-Validation-Passed-A";
+
 // The saved contact's notes for the agent (spec section 2), or "" for an
-// unknown caller. Never throws: notes are not worth failing a call over.
-async function callerNotesFor(workspaceId, from) {
-  if (!callableNumber(from)) return "";
-  try {
-    return (await store.findContact(workspaceId, from))?.notes || "";
-  } catch (error) {
-    console.error("Receptionist caller notes unavailable:", error.message);
+// unknown or unverified caller, or a read that fails or takes too long.
+// Never throws and never waits past NOTES_TIMEOUT_MS: notes are not worth
+// failing or delaying a call over.
+async function callerNotesFor(workspaceId, body) {
+  if (body.StirVerstat !== VERIFIED_CALLER || !callableNumber(body.From))
     return "";
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(""), NOTES_TIMEOUT_MS);
+  });
+  const read = Promise.resolve()
+    .then(() => store.findContact(workspaceId, body.From))
+    .then((contact) => contact?.notes || "")
+    .catch((error) => {
+      console.error("Receptionist caller notes unavailable:", error.message);
+      return "";
+    });
+  try {
+    return await Promise.race([read, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -87,13 +109,6 @@ async function agentTwiml({ body, provider, connection }) {
 
   let expired = false;
   let timer;
-  const deadline = new Promise((resolve) => {
-    timer = setTimeout(() => {
-      expired = true;
-      console.error("Receptionist routing timed out; using the usual path.");
-      resolve(null);
-    }, DECISION_DEADLINE_MS);
-  });
   // The profile lookup runs inside the deadline too: a slow or failing read
   // sends the call down today's path.
   const decide = (async () => {
@@ -115,14 +130,10 @@ async function agentTwiml({ body, provider, connection }) {
         typeof body.From === "string" && body.From ? body.From : "anonymous",
       agentProfileId: profile.id,
     };
-    // Read beside the row insert so it adds no wait, and bounded by the
-    // deadline so a slow read cannot hold the row open.
+    // Read beside the row insert, so it adds at most its own short timeout.
     const [, callerNotes] = await Promise.all([
       store.startCall(context),
-      Promise.race([
-        callerNotesFor(profile.workspaceId, body.From),
-        deadline.then(() => ""),
-      ]),
+      callerNotesFor(profile.workspaceId, body),
     ]);
     if (expired) {
       // The call has already gone down today's path; do not leave a record
@@ -142,6 +153,13 @@ async function agentTwiml({ body, provider, connection }) {
   })().catch((error) => {
     console.error("Receptionist routing failed:", error.message);
     return null;
+  });
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      console.error("Receptionist routing timed out; using the usual path.");
+      resolve(null);
+    }, DECISION_DEADLINE_MS);
   });
   try {
     return await Promise.race([decide, deadline]);

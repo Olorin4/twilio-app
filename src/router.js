@@ -212,6 +212,11 @@ router.post(
   outboundWebhooks.outboundAmd,
 );
 router.post(
+  "/webhooks/:connectionId/receptionist/outbound/ended",
+  authenticateConnectionWebhook,
+  outboundWebhooks.outboundEnded,
+);
+router.post(
   "/webhooks/:connectionId/receptionist/outbound/status",
   authenticateConnectionWebhook,
   outboundWebhooks.outboundStatus,

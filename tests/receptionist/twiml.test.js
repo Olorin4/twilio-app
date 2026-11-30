@@ -34,6 +34,7 @@ const sid = `CA${"1".repeat(32)}`;
 const ws = "00000000-0000-4000-8000-000000000001";
 const id = "00000000-0000-4000-8000-000000000002";
 const body = { CallSid: sid, From: "+15551230009", To: "+15550000001" };
+const verified = { ...body, StirVerstat: "TN-Validation-Passed-A" };
 const { JACK } = require("../../src/receptionist/seed/jack");
 const jackId = "00000000-0000-4000-8000-0000000000a1";
 const jack = {
@@ -296,7 +297,8 @@ describe("agentTwiml", () => {
       notes: "Runs two reefers out of Laredo.",
     });
     const xml = await agentTwiml({
-      body,
+      // STIR/SHAKEN full attestation: the caller owns this number.
+      body: verified,
       provider: { id, workspaceId: kelevo, phoneNumber: body.To },
       connection: { id, workspaceId: kelevo },
     });
@@ -344,7 +346,28 @@ describe("agentTwiml", () => {
     session.closed();
   });
 
-  test("a missing, failing or slow notes lookup never costs the caller the agent", async () => {
+  test("notes are read only for a caller ID verified with attestation A", async () => {
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    // A spoofed caller ID must not get a saved contact's notes.
+    for (const StirVerstat of [
+      "TN-Validation-Passed-B",
+      "TN-Validation-Passed-C",
+      "TN-Validation-Failed-A",
+      "No-TN-Validation",
+      undefined,
+    ]) {
+      const xml = await agentTwiml({ body: { ...body, StirVerstat } });
+      const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+      expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
+    }
+    expect(store.findContact).not.toHaveBeenCalled();
+    store.findContact.mockResolvedValueOnce({ name: "F", notes: "Known." });
+    const xml = await agentTwiml({ body: verified });
+    const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid).callerNotes).toBe("Known.");
+  });
+
+  test("a missing or failing notes lookup still gets the agent, without notes", async () => {
     decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
     for (const arrange of [
       () => store.findContact.mockResolvedValueOnce(null),
@@ -352,24 +375,32 @@ describe("agentTwiml", () => {
       () => store.findContact.mockRejectedValueOnce(new Error("db down")),
     ]) {
       arrange();
-      const xml = await agentTwiml({ body });
+      const xml = await agentTwiml({ body: verified });
       const token = /name="token" value="([^"]+)"/.exec(xml)[1];
       expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
     }
+    expect(store.findContact).toHaveBeenCalledTimes(3);
     // A blocked caller ID is not looked up.
     store.findContact.mockClear();
-    expect(await agentTwiml({ body: { ...body, From: undefined } })).toContain(
-      "<ConversationRelay",
-    );
+    expect(
+      await agentTwiml({ body: { ...verified, From: undefined } }),
+    ).toContain("<ConversationRelay");
     expect(store.findContact).not.toHaveBeenCalled();
-    // A lookup that hangs is bounded by the routing deadline: today's path.
+  });
+
+  test("a hung notes lookup gives up after 300 ms and the agent still answers", async () => {
     jest.useFakeTimers();
+    decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
     store.findContact.mockReturnValueOnce(new Promise(() => {}));
-    const pending = agentTwiml({ body });
-    await jest.advanceTimersByTimeAsync(2000);
-    expect(await pending).toBeNull();
-    // The opened row is removed rather than left as a phantom call.
-    expect(store.discardCall).toHaveBeenCalledWith(sid);
+    let xml;
+    agentTwiml({ body: verified }).then((value) => (xml = value));
+    await jest.advanceTimersByTimeAsync(299);
+    expect(xml).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(xml).toContain("<ConversationRelay");
+    const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+    expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
+    expect(store.discardCall).not.toHaveBeenCalled();
   });
 
   test("a call with no profile is routed with none and gets null", async () => {

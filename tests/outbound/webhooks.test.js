@@ -7,6 +7,11 @@ jest.mock("../../src/receptionist/store", () => ({
   setAnsweredBy: jest.fn(),
 }));
 jest.mock("../../src/agentProfiles", () => ({ getProfile: jest.fn() }));
+// The ended webhook's fallback uses the configured <Say> voice.
+jest.mock("../../src/receptionist/config", () => ({
+  ...jest.requireActual("../../src/receptionist/config"),
+  sayOptions: () => ({ voice: "Polly.Joanna" }),
+}));
 jest.mock("../../src/providerContext", () => ({
   getProviderForWebhook: jest.fn(),
 }));
@@ -20,11 +25,15 @@ const live = require("../../src/outbound/live");
 const {
   outboundAnswer,
   outboundAmd,
+  outboundEnded,
   outboundStatus,
 } = require("../../src/outbound/webhooks");
+const { relayTwiml } = require("../../src/receptionist/twiml");
+const { getConfig } = require("../../src/receptionist/config");
 
 const ws = "00000000-0000-4000-8000-000000000001";
 const other = "00000000-0000-4000-8000-0000000000ff";
+const otherConnection = "00000000-0000-4000-8000-0000000000fe";
 const connectionId = "00000000-0000-4000-8000-000000000002";
 const profileId = "00000000-0000-4000-8000-0000000000b1";
 const line = "+15550000001";
@@ -105,8 +114,9 @@ describe("outboundAnswer", () => {
     expect(xml).toContain(
       `url="wss://example.test/webhooks/${connectionId}/receptionist/ws"`,
     );
+    // Its own ended webhook: the inbound one would ring or thank them.
     expect(xml).toContain(
-      `action="https://example.test/webhooks/${connectionId}/receptionist/ended"`,
+      `action="https://example.test/webhooks/${connectionId}/receptionist/outbound/ended"`,
     );
     expect(store.getOutboundCall).toHaveBeenCalledWith(sid);
     expect(getProfile).toHaveBeenCalledWith(profileId);
@@ -196,6 +206,12 @@ describe("outboundAnswer", () => {
           ...openRow(),
           workspace_id: other,
         }),
+      // Placed through another connection of the same workspace.
+      () =>
+        store.getOutboundCall.mockResolvedValue({
+          ...openRow(),
+          provider_connection_id: otherConnection,
+        }),
       () => getProfile.mockResolvedValue(null),
       () => getProfile.mockResolvedValue({ ...profile, workspaceId: other }),
       () => getProfile.mockRejectedValue(new Error("db down")),
@@ -227,15 +243,42 @@ describe("outboundAmd", () => {
     const res = response();
     await outboundAmd(request({ AnsweredBy: "machine_end_beep" }), res);
     expect(controls.machineVerdict).toHaveBeenCalledWith("machine_end_beep");
-    expect(store.setAnsweredBy).toHaveBeenCalledWith(sid, "machine_end_beep");
+    expect(store.setAnsweredBy).toHaveBeenCalledWith(
+      sid,
+      "machine_end_beep",
+      ws,
+    );
     expect(res.sendStatus).toHaveBeenCalledWith(204);
   });
 
+  test("amd for another workspace's or connection's call does nothing", async () => {
+    const controls = { machineVerdict: jest.fn() };
+    live.register(sid, controls);
+    for (const row of [
+      { ...openRow(), workspace_id: other },
+      { ...openRow(), provider_connection_id: otherConnection },
+    ]) {
+      store.getOutboundCall.mockResolvedValueOnce(row);
+      const res = response();
+      await outboundAmd(request({ AnsweredBy: "machine_end_beep" }), res);
+      expect(res.sendStatus).toHaveBeenCalledWith(204);
+    }
+    expect(controls.machineVerdict).not.toHaveBeenCalled();
+    expect(store.setAnsweredBy).not.toHaveBeenCalled();
+  });
+
   test("amd for a call with no session or row still answers 204", async () => {
-    store.setAnsweredBy.mockResolvedValue();
     let res = response();
     await outboundAmd(request({ AnsweredBy: "human" }), res);
     expect(res.sendStatus).toHaveBeenCalledWith(204);
+    expect(store.setAnsweredBy).toHaveBeenCalledWith(sid, "human", ws);
+    // No row yet (or ever): nothing to forward or record.
+    store.setAnsweredBy.mockClear();
+    store.getOutboundCall.mockResolvedValueOnce(null);
+    res = response();
+    await outboundAmd(request({ AnsweredBy: "human" }), res);
+    expect(res.sendStatus).toHaveBeenCalledWith(204);
+    expect(store.setAnsweredBy).not.toHaveBeenCalled();
     // A failing write is logged, not thrown.
     store.setAnsweredBy.mockRejectedValue(new Error("db down"));
     res = response();
@@ -253,6 +296,46 @@ describe("outboundAmd", () => {
     expect(res.sendStatus).toHaveBeenCalledWith(204);
     expect(controls.machineVerdict).not.toHaveBeenCalled();
     expect(store.setAnsweredBy).not.toHaveBeenCalled();
+  });
+});
+
+describe("outboundEnded", () => {
+  test("a session that ended normally is hung up", () => {
+    for (const SessionStatus of ["ended", "completed"]) {
+      const res = response();
+      outboundEnded(request({ SessionStatus }), res);
+      expect(res.type).toHaveBeenCalledWith("text/xml");
+      expect(res.send).toHaveBeenCalledWith(HANGUP);
+    }
+  });
+
+  test("a failed session speaks the outbound fallback line and hangs up", () => {
+    for (const SessionStatus of ["failed", undefined]) {
+      const res = response();
+      outboundEnded(request({ SessionStatus, ErrorCode: "64101" }), res);
+      expect(res.send).toHaveBeenCalledWith(
+        '<?xml version="1.0" encoding="UTF-8"?><Response>' +
+          '<Say voice="Polly.Joanna">' +
+          "I'm sorry, I'm having trouble on my end. We'll be in touch. Goodbye." +
+          "</Say><Hangup/></Response>",
+      );
+    }
+    // Never the inbound copy, never a ring.
+    expect(getProviderForWebhook).not.toHaveBeenCalled();
+  });
+
+  test("inbound relay TwiML keeps the inbound ended action", () => {
+    const xml = relayTwiml({
+      token: "t",
+      connectionId,
+      config: getConfig({}),
+      baseUrl: "https://example.test",
+      profile,
+    });
+    expect(xml).toContain(
+      `action="https://example.test/webhooks/${connectionId}/receptionist/ended"`,
+    );
+    expect(xml).toContain(`welcomeGreeting="${profile.greeting}"`);
   });
 });
 
@@ -301,6 +384,7 @@ describe("outboundStatus", () => {
       null,
       { ...openRow(), direction: "inbound" },
       { ...openRow(), workspace_id: other },
+      { ...openRow(), provider_connection_id: otherConnection },
     ]) {
       jest.clearAllMocks();
       store.getOutboundCall.mockResolvedValue(row);

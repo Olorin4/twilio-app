@@ -227,11 +227,12 @@ test("countNew counts the new kinds' messages too", async () => {
   expect(sql).not.toContain("'not_support'");
 });
 
-test("setAnsweredBy records the verdict on an outbound call only", async () => {
+test("setAnsweredBy records the verdict on an outbound call of the workspace only", async () => {
   pool.query.mockResolvedValue({ rowCount: 1 });
-  await store.setAnsweredBy(sid, "machine_end_beep");
+  await store.setAnsweredBy(sid, "machine_end_beep", ws);
   const [sql, params] = pool.query.mock.calls[0];
   expect(sql).toMatch(/SET answered_by = \$2/);
+  expect(sql).toMatch(/workspace_id = \$3/);
   expect(sql).toMatch(/direction = 'outbound'/);
-  expect(params).toEqual([sid, "machine_end_beep"]);
+  expect(params).toEqual([sid, "machine_end_beep", ws]);
 });

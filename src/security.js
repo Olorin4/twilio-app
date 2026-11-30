@@ -242,7 +242,7 @@ const webhookPaths = [
   /^\/transcription\/[0-9a-f-]{36}$/i,
   /^\/webhooks\/[0-9a-f-]{36}\/transcription\/[0-9a-f-]{36}$/i,
   /^\/webhooks\/[0-9a-f-]{36}\/(voice|sms|sms-status|call-status|announcement\/(missed|closed)(\/complete)?|receptionist\/ended)$/i,
-  /^\/webhooks\/[0-9a-f-]{36}\/receptionist\/outbound\/(answer|amd|status)$/i,
+  /^\/webhooks\/[0-9a-f-]{36}\/receptionist\/outbound\/(answer|amd|ended|status)$/i,
 ];
 function isTwilioWebhook(req) {
   return (

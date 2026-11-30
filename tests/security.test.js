@@ -222,7 +222,7 @@ test("webhook paths still skip login", () => {
 
 test("outbound webhook paths skip the login but require a signature", () => {
   const prefix = "/webhooks/00000000-0000-4000-8000-000000000001";
-  const paths = ["answer", "amd", "status"].map(
+  const paths = ["answer", "amd", "ended", "status"].map(
     (name) => `${prefix}/receptionist/outbound/${name}`,
   );
   for (const path of paths)
@@ -258,7 +258,7 @@ test("outbound webhook paths skip the login but require a signature", () => {
       const {
         authenticateConnectionWebhook,
       } = require("../src/connectionWebhooks");
-      for (const name of ["answer", "amd", "status"]) {
+      for (const name of ["answer", "amd", "ended", "status"]) {
         const layer = router.stack.find(
           (l) =>
             l.route?.path ===

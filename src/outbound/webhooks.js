@@ -1,6 +1,6 @@
 /* The Twilio webhooks of a call the AI agent places: the answer (hand the
-call to ConversationRelay), the answering-machine verdict, and the call's
-final status. Each route checks the connection's Twilio signature first
+call to ConversationRelay), the answering-machine verdict, the end of the
+relay session, and the call's final status. Each route checks the connection's Twilio signature first
 (router.js). The call row is inserted only after Twilio accepts the call, and
 an insert failure cancels it, so every handler tolerates a missing row. */
 
@@ -9,7 +9,8 @@ const {
 } = require("twilio");
 const store = require("../receptionist/store");
 const tokens = require("../receptionist/tokens");
-const { getConfig } = require("../receptionist/config");
+const { getConfig, sayOptions } = require("../receptionist/config");
+const { outboundFixedLines } = require("../receptionist/prompt");
 const { relayTwiml } = require("../receptionist/twiml");
 const { getProfile } = require("../agentProfiles");
 const { getProviderForWebhook } = require("../providerContext");
@@ -29,13 +30,19 @@ function hangup() {
   return response.toString();
 }
 
-// The open outbound row for this call in the webhook's workspace, or null.
+// The outbound row for this call, open or closed, only when it was placed
+// through the connection (and so the workspace) this webhook is signed for.
 async function ownRow(req) {
   const sid = req.body?.CallSid;
   if (!callSidPattern.test(sid || "")) return null;
+  const connection = req.providerConnection;
+  if (!connection) return null;
   const row = await store.getOutboundCall(sid);
   if (!row || row.direction !== "outbound") return null;
-  return row.workspace_id === req.providerConnection?.workspaceId ? row : null;
+  return row.workspace_id === connection.workspaceId &&
+    row.provider_connection_id === connection.id
+    ? row
+    : null;
 }
 
 // Name and line details only shape what the agent says; a failed lookup
@@ -104,6 +111,9 @@ async function answerTwiml(req) {
     baseUrl,
     profile,
     greeting: null,
+    // Not the inbound ended handler, which would ring the softphones or
+    // thank the person for calling.
+    action: "/receptionist/outbound/ended",
   });
 }
 
@@ -120,24 +130,50 @@ async function outboundAnswer(req, res) {
   return res.send(hangup());
 }
 
-// POST …/outbound/amd. The live session acts on the verdict first, since its
-// opening line waits on it; the record comes second.
+// POST …/outbound/amd. Only a call placed through this connection is acted
+// on. The live session gets the verdict before it is recorded, since its
+// opening line waits on it.
 async function outboundAmd(req, res) {
-  const sid = req.body?.CallSid;
   const answeredBy = req.body?.AnsweredBy;
-  if (callSidPattern.test(sid || "") && verdictPattern.test(answeredBy || "")) {
-    try {
-      live.get(sid)?.machineVerdict(answeredBy);
-    } catch (error) {
-      console.error("AI call verdict failed:", error.message);
+  try {
+    const row = verdictPattern.test(answeredBy || "")
+      ? await ownRow(req)
+      : null;
+    if (row) {
+      try {
+        live.get(row.call_sid)?.machineVerdict(answeredBy);
+      } catch (error) {
+        console.error("AI call verdict failed:", error.message);
+      }
+      await store.setAnsweredBy(row.call_sid, answeredBy, row.workspace_id);
     }
-    try {
-      await store.setAnsweredBy(sid, answeredBy);
-    } catch (error) {
-      console.error("AI call verdict not saved:", error.message);
-    }
+  } catch (error) {
+    console.error("AI call verdict not saved:", error.message);
   }
   res.sendStatus(204);
+}
+
+// POST …/outbound/ended: Twilio's <Connect action> when the relay session
+// is over. A session that ended normally has already said goodbye; one that
+// failed gets the outbound fallback line, never inbound copy or a ring.
+// The row is left to the session's after-call step or the status webhook.
+function outboundEnded(req, res) {
+  const status = req.body?.SessionStatus;
+  const response = new VoiceResponse();
+  if (status !== "ended" && status !== "completed") {
+    console.error(
+      "AI call session failed:",
+      req.body?.ErrorCode || "unknown error",
+    );
+    // The fallback line names no company, so no profile is needed.
+    response.say(
+      sayOptions(),
+      outboundFixedLines({ companyName: "" }).fallback,
+    );
+  }
+  response.hangup();
+  res.type("text/xml");
+  return res.send(response.toString());
 }
 
 // The outcome Twilio's final status settles, or null when the session's own
@@ -170,4 +206,9 @@ async function outboundStatus(req, res) {
   }
 }
 
-module.exports = { outboundAnswer, outboundAmd, outboundStatus };
+module.exports = {
+  outboundAnswer,
+  outboundAmd,
+  outboundEnded,
+  outboundStatus,
+};

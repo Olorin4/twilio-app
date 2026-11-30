@@ -59,5 +59,20 @@ describe("outbound live registry", () => {
 
   test("wasSeen is false for a call that never registered", () => {
     expect(live.wasSeen("CA-never")).toBe(false);
+    // Unregistering a sid that never registered does not mark it seen.
+    live.unregister("CA-never");
+    expect(live.wasSeen("CA-never")).toBe(false);
+  });
+
+  test("a call longer than 10 minutes stays seen until 10 minutes after it ends", () => {
+    live.register("CA1", {});
+    // An hour-long call (RECEPTIONIST_MAX_CALL_SECONDS allows 3600).
+    jest.advanceTimersByTime(60 * 60_000);
+    expect(live.wasSeen("CA1")).toBe(true);
+    live.unregister("CA1");
+    jest.advanceTimersByTime(10 * 60_000 - 1);
+    expect(live.wasSeen("CA1")).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(live.wasSeen("CA1")).toBe(false);
   });
 });

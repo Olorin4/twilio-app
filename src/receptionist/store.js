@@ -134,13 +134,14 @@ async function getOutboundCall(callSid) {
   return result.rows[0] || null;
 }
 
-// Twilio's answering-machine verdict for a call the agent placed. Written
-// whenever it arrives, open or closed, since it can land after the session.
-async function setAnsweredBy(callSid, answeredBy) {
+// Twilio's answering-machine verdict for a call the agent placed, in this
+// workspace. Written whenever it arrives, open or closed, since it can land
+// after the session.
+async function setAnsweredBy(callSid, answeredBy, workspaceId) {
   await pool.query(
     `UPDATE receptionist_calls SET answered_by = $2
-     WHERE call_sid = $1 AND direction = 'outbound'`,
-    [callSid, answeredBy],
+     WHERE call_sid = $1 AND workspace_id = $3 AND direction = 'outbound'`,
+    [callSid, answeredBy, workspaceId],
   );
 }
 
