@@ -6,6 +6,7 @@ const path = require("path");
 const {
   buildSystem,
   OWNER_CONTEXT_RULES,
+  HISTORY_RULES,
 } = require("../../src/receptionist/prompt");
 const { JACK } = require("../../src/receptionist/seed/jack");
 
@@ -60,9 +61,11 @@ describe("outbound preamble", () => {
 
   test("the inbound preamble is unchanged", () => {
     const [rules] = buildSystem(jack, "inbound");
-    expect(rules.text.replace(`\n\n${OWNER_CONTEXT_RULES}`, "")).toBe(
-      LEGACY_RULES_TEXT,
-    );
+    expect(
+      rules.text
+        .replace(`\n\n${OWNER_CONTEXT_RULES}`, "")
+        .replace(`\n\n${HISTORY_RULES}`, ""),
+    ).toBe(LEGACY_RULES_TEXT);
     expect(rules.text).toContain("a dispatcher will call them back personally");
   });
 

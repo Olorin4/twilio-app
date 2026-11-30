@@ -225,6 +225,17 @@ async function findContact(workspaceId, phone) {
   return result.rows[0] || null;
 }
 
+// How many saved contacts have this number in this workspace. An agent's
+// memory carries caller notes only when exactly one does.
+async function countContacts(workspaceId, phone) {
+  const result = await pool.query(
+    `SELECT count(*)::int AS count FROM phone_contacts
+     WHERE workspace_id = $1 AND phone = $2`,
+    [workspaceId, phone],
+  );
+  return Number(result.rows[0]?.count) || 0;
+}
+
 // Closes a call. Only an open call is updated, so whichever caller gets
 // there first wins and a second attempt changes nothing. A lead also queues
 // revision 1 of its Outreach event (summary pending).
@@ -405,6 +416,7 @@ module.exports = {
   listOpenOutboundCalls,
   listAgentNumbers,
   findContact,
+  countContacts,
   numberOfConnection,
   finishCall,
   countAgentCalls,

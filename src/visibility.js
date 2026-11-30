@@ -126,6 +126,38 @@ async function lineScope(user, workspaceId) {
   };
 }
 
+/* The scope an AI agent's memory is read with (Phase 3b). The agent is not a
+user, so it is not filtered by assignment: it is an owner's scope (all: true)
+that hides every personal line, whoever answers it, and the softphone calls
+of everyone assigned to one when the line they used is unknown. It has no own
+calls (clientPrefix null). */
+async function agentScope(workspaceId) {
+  const { rows } = await pool.query(SCOPE_SQL, [workspaceId]);
+  const personal = rows.filter((row) => row.personal);
+  const hidden = [...new Set(personal.map((row) => row.phone_number))];
+  const hiddenClients = [
+    ...new Set(
+      personal.flatMap((row) =>
+        row.assignees.map(
+          (assignee) =>
+            `client:${identityFor({ id: assignee }, { id: row.connection_id })}`,
+        ),
+      ),
+    ),
+  ];
+  const legacy = legacyNumbers(workspaceId).filter(
+    (number) => !rows.some((row) => row.phone_number === number),
+  );
+  return {
+    all: true,
+    hidden,
+    hiddenClients,
+    visible: [],
+    numbers: [...new Set([...rows.map((row) => row.phone_number), ...legacy])],
+    clientPrefix: null,
+  };
+}
+
 /* The lines whose history a person may see in a workspace, with their labels,
 for the history line filter: owners every line not hidden from them, members
 their visible lines. The legacy Iron Wing number has no label. Sorted by
@@ -218,6 +250,7 @@ function lineCondition(
 module.exports = {
   historyLines,
   lineScope,
+  agentScope,
   lineCondition,
   canSee,
   SCOPE_SQL,

@@ -362,4 +362,5 @@ module.exports = {
   FIXED_PARAMS,
   TEXT_LINE,
   PHONE_ERROR,
+  OUTCOME_LABELS,
 };
