@@ -12,12 +12,15 @@ import { formatCallDate } from "./callDate.mjs";
 import { isTimelinePhone } from "./timeline.mjs";
 import {
   badge,
+  briefAnswers,
   callbackTarget,
   historyTarget,
   callerIdNote,
   carrierLine,
+  directionLabel,
   leadTitle,
   promiseLine,
+  speakerLabel,
   unread,
 } from "./leadCard.mjs";
 
@@ -93,6 +96,8 @@ function LeadCard({
   const speaker = lead.agentPersonaName || (lead.agentKind ? "Agent" : "Jack");
   const receptionist = isReceptionist(lead);
   const turns = Array.isArray(lead.transcript) ? lead.transcript : [];
+  const direction = directionLabel(lead);
+  const answers = briefAnswers(lead);
   return (
     <article
       className={unread(lead) ? "lead-card lead-unread" : "lead-card"}
@@ -102,6 +107,11 @@ function LeadCard({
         <span className={`lead-badge lead-badge-${lead.outcome}`}>
           {badge(lead)}
         </span>
+        {direction && (
+          <span className="lead-direction">
+            <Bot size={12} aria-hidden="true" /> {direction}
+          </span>
+        )}
         <span className="lead-promise">{promiseLine(lead)}</span>
         <time className="lead-time">
           {formatCallDate(lead.startedAt, timeZone)}
@@ -122,6 +132,27 @@ function LeadCard({
           <p className="lead-summary">{lead.summary}</p>
         </div>
       )}
+      {lead.brief && (
+        <div className="lead-section">
+          <h3>Brief</h3>
+          <p className="lead-summary">{lead.brief}</p>
+        </div>
+      )}
+      {answers.length > 0 && (
+        <div className="lead-section">
+          <h3>Brief answers</h3>
+          <dl className="lead-brief-answers">
+            {answers.map((item, index) => (
+              <div key={index}>
+                <dt>{item.question}</dt>
+                <dd className={item.covered ? "" : "lead-not-covered"}>
+                  {item.answer}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       <Script lead={lead} />
       {turns.length > 0 && (
         <div className="lead-section">
@@ -140,9 +171,7 @@ function LeadCard({
             <ol className="lead-transcript">
               {turns.map((turn, index) => (
                 <li key={index}>
-                  <strong>
-                    {turn.role === "caller" ? "Caller" : speaker}:
-                  </strong>{" "}
+                  <strong>{speakerLabel(lead, turn, speaker)}:</strong>{" "}
                   {turn.text}
                 </li>
               ))}
@@ -235,7 +264,7 @@ export default function Leads({
           <p>
             {waiting > 0
               ? `${waiting} waiting for your callback.`
-              : "Calls your AI agents answered, newest first."}
+              : "Calls your AI agents answered or placed, newest first."}
           </p>
         </div>
       </div>

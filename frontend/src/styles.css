@@ -1872,6 +1872,17 @@ h1 {
   background: #fff0ed;
   color: #944a43;
 }
+.lead-direction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: #eaf0f6;
+  color: #3f5a73;
+  font-size: 11px;
+  font-weight: 600;
+}
 .lead-promise {
   color: #46594a;
   font-weight: 600;
@@ -1908,6 +1919,25 @@ h1 {
   line-height: 1.5;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+.lead-brief-answers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.lead-brief-answers dt {
+  font-weight: 600;
+  color: #46594a;
+}
+.lead-brief-answers dd {
+  margin: 2px 0 0;
+}
+.lead-brief-answers .lead-not-covered {
+  color: #8a998d;
+  font-style: italic;
 }
 .lead-script,
 .lead-transcript {

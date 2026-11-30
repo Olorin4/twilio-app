@@ -251,6 +251,19 @@ test("listCalls returns the agent's persona", async () => {
   expect(sql).toMatch(/\.workspace_id = c\.workspace_id/);
 });
 
+test("listCalls names who placed an AI call, and the person's saved contact", async () => {
+  pool.query.mockResolvedValue({ rows: [] });
+  await store.listCalls(ws);
+  const [sql] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/LEFT JOIN app_users pu ON pu\.id = c\.placed_by/);
+  expect(sql).toMatch(/AS placed_by_name/);
+  // The same contact every other lookup of the number picks; outbound only.
+  expect(sql).toMatch(
+    /pc\.workspace_id = c\.workspace_id AND pc\.phone = c\.from_number\s+ORDER BY lower\(pc\.name\), pc\.id LIMIT 1\)\s+END AS person_name/,
+  );
+  expect(sql).toMatch(/CASE WHEN c\.direction = 'outbound' THEN/);
+});
+
 test("countNew counts the new kinds' messages too", async () => {
   pool.query.mockResolvedValue({ rows: [{ count: "0" }] });
   await store.countNew(ws);

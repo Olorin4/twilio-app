@@ -101,6 +101,8 @@ test("GET /leads maps rows to camelCase", async () => {
       brief: null,
       briefAnswers: [],
       placedBy: null,
+      placedByName: null,
+      personName: null,
       answeredBy: null,
     },
   ]);
@@ -198,6 +200,8 @@ test("lead JSON includes direction and brief answers", async () => {
       brief: "Ask about the load",
       details: { briefAnswers: [{ question: "Rate?", answer: "$2" }] },
       placed_by: "user-1",
+      placed_by_name: "Nick",
+      person_name: "Francisco Rodriguez",
       answered_by: "human",
     },
   ]);
@@ -207,6 +211,8 @@ test("lead JSON includes direction and brief answers", async () => {
     brief: "Ask about the load",
     briefAnswers: [{ question: "Rate?", answer: "$2" }],
     placedBy: "user-1",
+    placedByName: "Nick",
+    personName: "Francisco Rodriguez",
     answeredBy: "human",
   });
 });

@@ -275,7 +275,9 @@ async function countAgentCalls(from, agentProfileId, hours = 24) {
 // A call the agent is still on is hidden. One that was never closed (the
 // process died, or the session never started) shows as failed after 15
 // minutes, so nothing is silently lost. Each row names the agent that took
-// the call; a call from before agent profiles has nulls there.
+// the call; a call from before agent profiles has nulls there. An AI call
+// also names who placed it and the person's saved contact (the same one
+// findContact picks), when there are such.
 async function listCalls(workspaceId, scope, limit = 50) {
   const visible = leadCondition(scope, 3);
   const result = await pool.query(
@@ -285,10 +287,17 @@ async function listCalls(workspaceId, scope, limit = 50) {
        c.callback_promise, c.carrier, c.details, c.summary, c.script,
        c.transcript, c.direction, c.brief, c.placed_by, c.answered_by,
        p.kind AS agent_kind,
-       p.persona_name AS agent_persona_name
+       p.persona_name AS agent_persona_name,
+       COALESCE(NULLIF(pu.display_name, ''), pu.username) AS placed_by_name,
+       CASE WHEN c.direction = 'outbound' THEN
+         (SELECT pc.name FROM phone_contacts pc
+           WHERE pc.workspace_id = c.workspace_id AND pc.phone = c.from_number
+           ORDER BY lower(pc.name), pc.id LIMIT 1)
+       END AS person_name
      FROM receptionist_calls c
      LEFT JOIN agent_profiles p
        ON p.id = c.agent_profile_id AND p.workspace_id = c.workspace_id
+     LEFT JOIN app_users pu ON pu.id = c.placed_by
      WHERE c.workspace_id = $1
        AND (c.ended_at IS NOT NULL OR c.started_at < now() - interval '15 minutes')
        AND ${visible.sql}

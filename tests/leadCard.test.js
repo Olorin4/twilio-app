@@ -14,8 +14,11 @@ const {
   promiseLine,
   unread,
   OWED,
+  directionLabel,
+  briefAnswers,
+  speakerLabel,
 } = vm.runInNewContext(
-  `${source}\n({ leadTitle, carrierLine, badge, callbackTarget, historyTarget, callerIdNote, promiseLine, unread, OWED })`,
+  `${source}\n({ leadTitle, carrierLine, badge, callbackTarget, historyTarget, callerIdNote, promiseLine, unread, OWED, directionLabel, briefAnswers, speakerLabel })`,
 );
 
 test.each([
@@ -147,4 +150,98 @@ test("History looks up the caller, or the callback number only for an anonymous 
     historyTarget({ from: "+266696687", callbackNumber: "+15551230009" }),
   ).toBe("+15551230009");
   expect(historyTarget({ from: "anonymous" })).toBeNull();
+});
+
+// ---- Calls an AI agent placed (Phase 3a) ----
+
+describe("outbound AI calls", () => {
+  const outbound = {
+    direction: "outbound",
+    from: "+17605550100",
+    brief: "Ask about range loaded and empty. Ask about charging time.",
+  };
+
+  test.each([
+    ["voicemail", "VOICEMAIL"],
+    ["no_answer", "NO ANSWER"],
+    ["not_interested", "NOT INTERESTED"],
+  ])("badge for %s", (outcome, label) =>
+    expect(badge({ ...outbound, outcome })).toBe(label),
+  );
+
+  test("an outbound call is labelled AI call, with who placed it", () => {
+    expect(directionLabel({ ...outbound, placedByName: "Nick" })).toBe(
+      "AI call · placed by Nick",
+    );
+    expect(directionLabel(outbound)).toBe("AI call");
+    expect(directionLabel({ ...outbound, placedByName: "  " })).toBe("AI call");
+  });
+
+  test("an inbound call has no direction label", () => {
+    expect(directionLabel({ direction: "inbound" })).toBeNull();
+    expect(directionLabel({})).toBeNull();
+  });
+
+  test("each brief question shows its answer, or Not covered", () => {
+    expect(
+      briefAnswers({
+        ...outbound,
+        briefAnswers: [
+          { question: "Range loaded and empty?", answer: "120 / 160 miles" },
+          { question: "Charging time?", answer: null },
+          { question: "Home time?", answer: "  " },
+          { question: "", answer: "dropped" },
+          null,
+        ],
+      }),
+    ).toEqual([
+      {
+        question: "Range loaded and empty?",
+        answer: "120 / 160 miles",
+        covered: true,
+      },
+      { question: "Charging time?", answer: "Not covered", covered: false },
+      { question: "Home time?", answer: "Not covered", covered: false },
+    ]);
+    expect(briefAnswers(outbound)).toEqual([]);
+    expect(briefAnswers({ ...outbound, briefAnswers: "x" })).toEqual([]);
+  });
+
+  test("the person called is not the caller in the transcript", () => {
+    const them = { role: "caller", text: "Hello?" };
+    const agent = { role: "agent", text: "Hi, this is Jack." };
+    expect(speakerLabel(outbound, them, "Jack")).toBe("Person");
+    expect(
+      speakerLabel(
+        { ...outbound, personName: "Francisco Rodriguez" },
+        them,
+        "Jack",
+      ),
+    ).toBe("Francisco");
+    expect(
+      speakerLabel({ ...outbound, callerName: "Frank Ruiz" }, them, "Jack"),
+    ).toBe("Frank");
+    expect(speakerLabel(outbound, agent, "Jack")).toBe("Jack");
+    expect(speakerLabel({ direction: "inbound" }, them, "Jack")).toBe("Caller");
+    expect(speakerLabel({}, them, "Jack")).toBe("Caller");
+  });
+
+  test("an outbound card names the saved contact before the number", () => {
+    expect(leadTitle({ ...outbound, personName: "Francisco Rodriguez" })).toBe(
+      "Francisco Rodriguez",
+    );
+    expect(leadTitle(outbound)).toBe("+17605550100");
+    // Inbound cards are unchanged.
+    expect(leadTitle({ from: "+17605550100", personName: "Francisco" })).toBe(
+      "+17605550100",
+    );
+  });
+
+  test("an outbound card shows the follow-up, not a callback promise", () => {
+    expect(
+      promiseLine({ ...outbound, callbackPromise: "Email the rates" }),
+    ).toBe("Follow-up: Email the rates");
+    expect(promiseLine(outbound)).toBe("No follow-up promised");
+    expect(promiseLine({ callbackPromise: "today" })).toBe("Promised: today");
+  });
 });
