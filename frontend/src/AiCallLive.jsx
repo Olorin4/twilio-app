@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { PhoneOff, Send } from "lucide-react";
+import { Headphones, PhoneOff, Send, Square } from "lucide-react";
 import { apiFetch } from "./api";
 import { readEvents } from "./CallAssist";
+import { useListen } from "./useListen";
 import {
   clock,
   endRetryDue,
@@ -115,6 +116,7 @@ export default function AiCallLive({
   // When the server accepted End call; null until then.
   const [endSentAt, setEndSentAt] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const listen = useListen(workspaceId, callSid);
   const transcriptRef = useRef(null);
   const titleRef = useRef(null);
 
@@ -129,6 +131,12 @@ export default function AiCallLive({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [ended]);
+
+  // Listening ends with the call.
+  const stopListening = listen.stop;
+  useEffect(() => {
+    if (ended) stopListening();
+  }, [ended, stopListening]);
 
   const lines = transcriptLines(
     data?.transcript,
@@ -209,6 +217,30 @@ export default function AiCallLive({
                 ? "Live"
                 : "Ringing…"}
         </p>
+        {data?.canListen && status === "live" && (
+          <div className="ai-live-actions">
+            {listen.state === "on" || listen.state === "starting" ? (
+              <button
+                type="button"
+                className="button"
+                disabled={listen.state === "starting"}
+                onClick={listen.stop}
+              >
+                <Square size={14} />{" "}
+                {listen.state === "starting" ? "Starting…" : "Stop listening"}
+              </button>
+            ) : (
+              <button type="button" className="button" onClick={listen.start}>
+                <Headphones size={14} /> Listen
+              </button>
+            )}
+            {listen.state === "error" && (
+              <span className="contact-form-error" role="alert">
+                Couldn&apos;t start listening.
+              </span>
+            )}
+          </div>
+        )}
         <span className="about-label">Live transcript</span>
         <ol className="ai-transcript" ref={transcriptRef} aria-live="polite">
           {lines.length === 0 && (

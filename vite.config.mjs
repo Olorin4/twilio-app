@@ -21,7 +21,11 @@ export default defineConfig({
         "/conversation",
         "/contacts",
         "/messages",
-      ].map((route) => [route, "http://localhost:3001"]),
+      ].map((route) => [
+        route,
+        // /ai-calls also carries the listen-in socket.
+        { target: "http://localhost:3001", ws: route === "/ai-calls" },
+      ]),
     ),
   },
 });
