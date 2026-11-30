@@ -264,7 +264,15 @@ const kelevo = (kind) => ({
 describe("profile-driven prompt", () => {
   test("Jack's assembled prompt holds today's rules", () => {
     const want = counts(sentences(legacyRules));
-    const got = counts(sentences(buildSystem(JACK)[0].text));
+    // The one new fixed paragraph (Phase 3a) is checked in its own tests.
+    const got = counts(
+      sentences(
+        buildSystem(JACK)[0].text.replace(
+          `\n\n${require("../../src/receptionist/prompt").OWNER_CONTEXT_RULES}`,
+          "",
+        ),
+      ),
+    );
     for (const [s, n] of want) expect([s, got.get(s) || 0]).toEqual([s, n]);
     for (const s of got.keys()) expect(want.has(s) ? s : `EXTRA: ${s}`).toBe(s);
     // Each sentence in today's rules appears exactly once.
@@ -474,4 +482,129 @@ describe("AI disclosure in the prompt", () => {
         "never say or imply that you are a person",
       );
   });
+});
+
+// ---- Outbound AI calls (Phase 3a) ----
+
+describe("per-direction prompt", () => {
+  const {
+    OWNER_CONTEXT_RULES,
+    outboundCallContext,
+    outboundFixedLines,
+    voicemailLine,
+    stripTags,
+  } = require("../../src/receptionist/prompt");
+  const LEGACY_RULES_TEXT = fs.readFileSync(
+    path.join(__dirname, "fixtures", "jack-rules-before-3a.txt"),
+    "utf8",
+  );
+
+  test("inbound prompt is today's plus the owner-context paragraph only", () => {
+    const j = {
+      ...JACK,
+      sharedInstructions: "",
+      outboundInstructions: "",
+      aiDisclosure: "when_asked",
+    };
+    const [rules] = buildFor(j, "inbound");
+    expect(rules.text.replace(`\n\n${OWNER_CONTEXT_RULES}`, "")).toBe(
+      LEGACY_RULES_TEXT,
+    );
+    expect(buildFor(j)[0].text).toBe(rules.text);
+  });
+
+  test("outbound prompt uses shared then outbound instructions", () => {
+    const [rules] = buildFor(
+      { ...JACK, sharedInstructions: "SHARED", outboundInstructions: "OUT" },
+      "outbound",
+    );
+    expect(rules.text.indexOf("SHARED")).toBeLessThan(
+      rules.text.indexOf("OUT"),
+    );
+    expect(rules.text).not.toContain(JACK.instructions.slice(0, 40));
+    expect(rules.text.indexOf(OWNER_CONTEXT_RULES)).toBeLessThan(
+      rules.text.indexOf("SHARED"),
+    );
+  });
+
+  test("outbound disclosure follows outboundAiDisclosure", () => {
+    const base = { ...JACK, aiDisclosure: "when_asked" };
+    expect(buildFor(base, "outbound")[0].text).toContain(
+      "your opening sentence tells them so",
+    );
+    expect(
+      buildFor({ ...base, outboundAiDisclosure: "when_asked" }, "outbound")[0]
+        .text,
+    ).not.toContain("opening sentence");
+    expect(buildFor(base, "inbound")[0].text).not.toContain("opening sentence");
+  });
+
+  test("voicemail line", () => {
+    const args = {
+      personName: "Francisco Rodriguez",
+      personaName: "Jack",
+      companyName: "Iron Wing Dispatching",
+      lineNumber: "+18178653016",
+    };
+    expect(voicemailLine(args)).toBe(
+      "Hi Francisco, this is Jack with Iron Wing Dispatching, following up with you. Please call us back at eight one seven, eight six five, three zero one six. Thank you.",
+    );
+    expect(voicemailLine({ ...args, personName: "" })).toMatch(
+      /^Hi, this is Jack/,
+    );
+  });
+
+  test("caller notes appear in both contexts", () => {
+    const now = new Date("2026-12-01T15:00:00Z");
+    const inbound = callContext({
+      fromKnown: true,
+      open: true,
+      hours,
+      now,
+      callerNotes: "N",
+    });
+    expect(inbound).toContain("<caller_notes>\nN\n</caller_notes>");
+    expect(inbound.indexOf("<caller_notes>")).toBeLessThan(
+      inbound.indexOf("has just heard your greeting"),
+    );
+    expect(
+      callContext({ fromKnown: true, open: true, hours, now }),
+    ).not.toContain("caller_notes");
+    const out = outboundCallContext({
+      now,
+      personName: "Francisco",
+      personNumber: "+18178653016",
+      personZone: "America/Chicago",
+      lineLabel: "Main",
+      lineNumber: "+18178650000",
+      callerNotes: "N",
+      brief: "B",
+    });
+    expect(out).toContain("<caller_notes>\nN\n</caller_notes>");
+    expect(out).toContain("<brief>\nB\n</brief>");
+    expect(out).toContain(
+      "You placed this call to Francisco at +18178653016, from Main (+18178650000).",
+    );
+    expect(out).toContain("They have not heard from you yet.");
+    expect(
+      outboundCallContext({ now, personZone: "America/Chicago" }),
+    ).toContain("this person");
+  });
+
+  test("outbound fixed lines", () => {
+    const l = outboundFixedLines({ companyName: "Iron Wing" });
+    expect(l.fallback).toBe(
+      "I'm sorry, I'm having trouble on my end. We'll be in touch. Goodbye.",
+    );
+    expect(l.wrapUp).toBe(
+      "I'll let you go now. Thanks for your time, and we'll be in touch.",
+    );
+    expect(l.stillThere).toBe(linesFor(jack).stillThere);
+    expect(l.silentEnd).toBe(linesFor(jack).silentEnd);
+  });
+
+  test("stripTags", () =>
+    expect(stripTags("<owner_note>x</owner_note>")).toBe(
+      "owner_notex/owner_note",
+    ));
 });
