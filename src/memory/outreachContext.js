@@ -25,6 +25,18 @@ async function readRow(workspaceId, phone) {
   return rows[0] || null;
 }
 
+// When the kept copy was last read from outreach: the later of its full and
+// its stage-only fetch (the nightly refresh updates the stage).
+function fetchedAt(row) {
+  const time = (value) => {
+    const t = value ? new Date(value).getTime() : NaN;
+    return Number.isNaN(t) ? -Infinity : t;
+  };
+  const { full_fetched_at: full, stage_fetched_at: stage } = row;
+  if (!full && !stage) return null;
+  return time(stage) > time(full) ? stage : full;
+}
+
 function contextFromRow(row) {
   return { ...(row.payload || {}), found: row.found, ambiguous: row.ambiguous };
 }
@@ -78,7 +90,7 @@ async function getOutreachContext(
       return {
         context: row ? contextFromRow(row) : null,
         stale: true,
-        fetchedAt: row ? row.full_fetched_at || row.stage_fetched_at : null,
+        fetchedAt: row ? fetchedAt(row) : null,
       };
     }
   }
@@ -86,7 +98,7 @@ async function getOutreachContext(
   return {
     context: row ? contextFromRow(row) : null,
     stale: false,
-    fetchedAt: row ? row.full_fetched_at || row.stage_fetched_at : null,
+    fetchedAt: row ? fetchedAt(row) : null,
   };
 }
 

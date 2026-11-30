@@ -179,3 +179,33 @@ test("isKnownNumber: a saved contact or a kept copy, Iron Wing only", async () =
   expect(await mem.isKnownNumber(other, phone)).toBe(false);
   expect(pool.query).not.toHaveBeenCalled();
 });
+
+test("the kept copy is as of its latest fetch, full or stage-only", async () => {
+  const full = new Date("2026-11-01T00:00:00Z");
+  const stage = new Date("2026-11-29T08:00:00Z");
+  const kept = (full_fetched_at, stage_fetched_at) => ({
+    rows: [
+      {
+        found: true,
+        ambiguous: false,
+        payload: { party: { name: "Ann" } },
+        full_fetched_at,
+        stage_fetched_at,
+      },
+    ],
+  });
+  pool.query.mockResolvedValueOnce(kept(full, stage));
+  expect((await mem.getOutreachContext(ws, phone)).fetchedAt).toEqual(stage);
+  pool.query.mockResolvedValueOnce(kept(stage, full));
+  expect((await mem.getOutreachContext(ws, phone)).fetchedAt).toEqual(stage);
+  pool.query.mockResolvedValueOnce(kept(null, stage));
+  expect((await mem.getOutreachContext(ws, phone)).fetchedAt).toEqual(stage);
+  pool.query.mockResolvedValueOnce(kept(full, null));
+  expect((await mem.getOutreachContext(ws, phone)).fetchedAt).toEqual(full);
+  // The same on the stale fallback.
+  client.fetchContext.mockRejectedValue(new Error("outreach timeout"));
+  pool.query.mockResolvedValueOnce(kept(full, stage));
+  const stale = await mem.getOutreachContext(ws, phone, { fresh: true });
+  expect(stale.stale).toBe(true);
+  expect(stale.fetchedAt).toEqual(stage);
+});
