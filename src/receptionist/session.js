@@ -260,9 +260,9 @@ function createSession({
       pendingEnd = null;
     }
     endInterrupted = false;
-    // The person's words must not pose as the app's own tags, such as an
-    // owner note.
-    if (outbound) text = stripTags(text);
+    // The caller's words (and keyed digits) must not pose as the app's own
+    // tags, such as caller notes or an owner note, in either direction.
+    text = stripTags(text);
     if (ironWingOffer) history[0].content = currentCallContext(new Date(now()));
     history.push({
       role: "user",
