@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Headphones, PhoneOff, Send, Square } from "lucide-react";
+import { Headphones, Mic, PhoneOff, Send, Square } from "lucide-react";
 import { apiFetch } from "./api";
 import { readEvents } from "./CallAssist";
 import { useListen } from "./useListen";
+import { useSpeechNote } from "./useSpeechNote";
+import { joinNote } from "./speechNote.mjs";
 import {
   clock,
   endRetryDue,
@@ -117,6 +119,19 @@ export default function AiCallLive({
   const [endSentAt, setEndSentAt] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const listen = useListen(workspaceId, callSid);
+  // Spoken notes: the typed text at press time, and what is being heard.
+  const typedAtPress = useRef("");
+  const pressed = useRef(false);
+  const [interim, setInterim] = useState("");
+  const speech = useSpeechNote({
+    onInterim: setInterim,
+    // No final text (an error, or nothing heard) keeps the note as it was.
+    onFinal: (text) => {
+      if (text) setNote(joinNote(typedAtPress.current, text, MAX_NOTE));
+      setInterim("");
+    },
+    onError: (text) => setFeedback({ ok: false, text }),
+  });
   const transcriptRef = useRef(null);
   const titleRef = useRef(null);
 
@@ -137,6 +152,16 @@ export default function AiCallLive({
   useEffect(() => {
     if (ended) stopListening();
   }, [ended, stopListening]);
+
+  // Speaking stops with the call, and the listen mix comes back.
+  const releaseSpeech = speech.release;
+  const setListenMuted = listen.setMuted;
+  useEffect(() => {
+    if (!ended) return;
+    pressed.current = false;
+    releaseSpeech();
+    setListenMuted(false);
+  }, [ended, releaseSpeech, setListenMuted]);
 
   const lines = transcriptLines(
     data?.transcript,
@@ -183,6 +208,25 @@ export default function AiCallLive({
     } finally {
       setSending(false);
     }
+  };
+
+  // Hold to speak: your own voice is muted in the listen mix meanwhile so
+  // it isn't played back at you.
+  const pressMic = (event) => {
+    event.preventDefault();
+    if (pressed.current) return;
+    pressed.current = true;
+    typedAtPress.current = note;
+    setInterim("");
+    setFeedback(null);
+    listen.setMuted(true);
+    speech.press();
+  };
+  const releaseMic = () => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    listen.setMuted(false);
+    speech.release();
   };
 
   const end = async () => {
@@ -285,7 +329,12 @@ export default function AiCallLive({
               className="ai-note"
               rows={2}
               maxLength={MAX_NOTE}
-              value={note}
+              value={
+                speech.holding
+                  ? joinNote(typedAtPress.current, interim, MAX_NOTE)
+                  : note
+              }
+              readOnly={speech.holding}
               disabled={status !== "live"}
               onChange={(event) => setNote(event.target.value)}
               placeholder={
@@ -301,6 +350,25 @@ export default function AiCallLive({
               >
                 <Send size={14} /> {sending ? "Sending…" : "Send"}
               </button>
+              {data?.listenEnabled && speech.supported && (
+                <button
+                  type="button"
+                  className={`button${speech.holding ? " button-green" : ""}`}
+                  aria-label="Hold to speak a note"
+                  title="Hold to speak a note"
+                  aria-pressed={speech.holding}
+                  disabled={status !== "live" || sending}
+                  style={{ touchAction: "none" }}
+                  onPointerDown={pressMic}
+                  onPointerUp={releaseMic}
+                  onPointerLeave={releaseMic}
+                  onPointerCancel={releaseMic}
+                  onContextMenu={(event) => event.preventDefault()}
+                >
+                  <Mic size={14} />{" "}
+                  {speech.holding ? "Listening…" : "Hold to speak"}
+                </button>
+              )}
               <button
                 type="button"
                 className="hangup-button ai-end"
