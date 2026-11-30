@@ -133,7 +133,9 @@ softphone **[owner]**.
   campaign messages sent to the contact's email, which are stored plain text. Each item is cleaned
   to plain text. `partial` is true when Zoho could not be read.
 - **No match:** `{ "found": false }`.
-- **Time limit.** At most 8 s of outreach-side work. On a Zoho timeout, answer with what is stored
+- **Time limit.** At most 4.5 s waiting on Zoho, and 5.5 s for the whole request, so outreach
+  answers before the phone app's 6 s limit (changed from 8 s in the final review). On a Zoho
+  timeout, answer with what is stored
   and set `partial: true`.
 
 ### 2. The phone app keeps the last copy
