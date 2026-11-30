@@ -124,16 +124,12 @@ function createForks({
     socket.on("close", () => removeListener(callSid, socket));
   }
 
-  function removeListener(callSid, socket) {
-    const entry = calls.get(callSid);
-    if (!entry || !entry.listeners.delete(socket)) return;
-    if (entry.listeners.size) return;
-    forget(callSid, entry);
-    // Waits for the start, so a listener who leaves while the fork is still
-    // starting stops it too. A fork that never started has nothing to stop.
-    // Stopping a fork whose call just ended can fail; the fork ends with the
-    // call anyway. Then the socket is closed, which ends the fork too should
-    // the stop request have failed.
+  // Waits for the start, so a listener who leaves while the fork is still
+  // starting stops it too. A fork that never started has nothing to stop.
+  // Stopping a fork whose call just ended can fail; the fork ends with the
+  // call anyway. Then the socket is closed, which ends the fork too should
+  // the stop request have failed.
+  function stopFork(callSid, entry) {
     const stop = entry.started
       .then(
         (stream) => stopStream(callSid, stream?.name),
@@ -145,6 +141,14 @@ function createForks({
         if (stopping.get(callSid) === stop) stopping.delete(callSid);
       });
     stopping.set(callSid, stop);
+  }
+
+  function removeListener(callSid, socket) {
+    const entry = calls.get(callSid);
+    if (!entry || !entry.listeners.delete(socket)) return;
+    if (entry.listeners.size) return;
+    forget(callSid, entry);
+    stopFork(callSid, entry);
   }
 
   function twilioConnected(callSid, ws) {
@@ -176,13 +180,15 @@ function createForks({
     });
   }
 
-  // The call is over: there is no fork left to stop. The socket to Twilio is
-  // closed all the same, in case the call goes on without its agent.
+  // The AI session is over. The fork is stopped all the same: an inbound
+  // call can go on without its agent (to the softphone), and the fork would
+  // bill until that call ends. On a call that really ended the stop fails,
+  // which is expected and only logged.
   function callEnded(callSid) {
     const entry = calls.get(callSid);
     if (!entry || !forget(callSid, entry)) return;
     closeListeners(entry, 1000, "call ended");
-    closeTwilio(entry);
+    stopFork(callSid, entry);
   }
 
   function listeners(callSid) {

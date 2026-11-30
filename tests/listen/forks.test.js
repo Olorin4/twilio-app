@@ -109,7 +109,7 @@ test("a listener that misses a pong is removed, and the last removal stops the s
   expect(stopStream).toHaveBeenCalledTimes(1);
 });
 
-test('callEnded closes listeners with 1000 "call ended" and does not call stopStream', async () => {
+test('callEnded closes listeners with 1000 "call ended" and stops the stream', async () => {
   const a = fakeSocket();
   const b = fakeSocket();
   const twilioWs = fakeSocket();
@@ -122,12 +122,28 @@ test('callEnded closes listeners with 1000 "call ended" and does not call stopSt
   await flush();
   expect(a.close).toHaveBeenCalledWith(1000, "call ended");
   expect(b.close).toHaveBeenCalledWith(1000, "call ended");
+  // An inbound call can outlive its AI session; the fork must not bill on.
+  expect(stopStream).toHaveBeenCalledTimes(1);
+  expect(stopStream).toHaveBeenCalledWith(sid, `listen-${sid}`);
   expect(twilioWs.close).toHaveBeenCalled();
-  expect(stopStream).not.toHaveBeenCalled();
   expect(forks.listeners(sid)).toBe(0);
   expect(timers.count()).toBe(0);
   // An unknown call is a no-op.
   expect(() => forks.callEnded("CAnope")).not.toThrow();
+  expect(stopStream).toHaveBeenCalledTimes(1);
+});
+
+test("callEnded with a rejecting stopStream does not throw", async () => {
+  stopStream.mockRejectedValue(new Error("Call is not in-progress"));
+  forks.addListener(sid, fakeSocket());
+  await flush();
+  expect(() => forks.callEnded(sid)).not.toThrow();
+  await flush();
+  await flush();
+  expect(stopStream).toHaveBeenCalledTimes(1);
+  expect(console.error).toHaveBeenCalledWith(
+    "Listen fork could not be stopped.",
+  );
 });
 
 test("a failing stopStream does not throw", async () => {
