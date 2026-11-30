@@ -66,6 +66,11 @@ function list(workspaceId) {
     .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
 }
 
+// What register() was given for a call still registered, or undefined.
+function meta(callSid) {
+  return metaBySid.get(callSid);
+}
+
 function wasSeen(callSid) {
   return seen.has(callSid);
 }
@@ -109,6 +114,7 @@ module.exports = {
   register,
   get,
   list,
+  meta,
   unregister,
   wasSeen,
   publishTranscript,

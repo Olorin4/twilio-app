@@ -87,6 +87,8 @@ function getConfig(env = process.env) {
     outboundMinuteRate: decimal(env.OUTBOUND_AI_MINUTE_RATE, 0.014, 0, 10),
     // Phase 3b: the agents remember. Off until explicitly turned on.
     memoryEnabled: env.MEMORY_ENABLED === "true",
+    // Phase 3c: owners may listen in to a live AI call. Off until turned on.
+    listenEnabled: env.LISTEN_ENABLED === "true",
     outreachContext: {
       url: text(env.OUTREACH_CONTEXT_URL),
       token: text(env.OUTREACH_CONTEXT_TOKEN),

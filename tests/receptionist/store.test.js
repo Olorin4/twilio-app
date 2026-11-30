@@ -345,3 +345,24 @@ test("startOutboundCall records the line the call was placed from", async () => 
   expect(params[3]).toBe("+15551230009");
   expect(params[9]).toBe("+15550000001");
 });
+
+test("getAiCall reads a call of either direction by its SID", async () => {
+  pool.query.mockResolvedValue({ rows: [{ call_sid: sid }] });
+  expect(await store.getAiCall(sid)).toEqual({ call_sid: sid });
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).not.toMatch(/direction/);
+  expect(params).toEqual([sid]);
+  pool.query.mockResolvedValue({ rows: [] });
+  expect(await store.getAiCall(sid)).toBeNull();
+});
+
+test("callLine reads the line from the call's call_logs row, or null", async () => {
+  pool.query.mockResolvedValue({ rows: [{ line: "+15550000001" }] });
+  expect(await store.callLine(sid, ws, "inbound")).toBe("+15550000001");
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/FROM call_logs/);
+  expect(sql).toMatch(/workspace_id = \$2/);
+  expect(params).toEqual([sid, ws, "inbound"]);
+  pool.query.mockResolvedValue({ rows: [] });
+  expect(await store.callLine(sid, ws, "outbound")).toBeNull();
+});

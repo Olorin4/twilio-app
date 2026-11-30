@@ -57,6 +57,14 @@ describe("outbound live registry", () => {
     expect(live.list("W")).toEqual([]);
   });
 
+  test("meta returns what a registered call was given, until it ends", () => {
+    const given = { workspaceId: "W", line: "+15550000001" };
+    live.register("CA1", {}, given);
+    expect(live.meta("CA1")).toBe(given);
+    live.unregister("CA1");
+    expect(live.meta("CA1")).toBeUndefined();
+  });
+
   test("register without meta stays out of list but get() works", () => {
     const controls = {};
     live.register("CA1", controls);

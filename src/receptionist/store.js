@@ -145,6 +145,27 @@ async function startOutboundCall({
   );
 }
 
+// Any direction: the row for a call, for the browser API.
+async function getAiCall(callSid) {
+  const result = await pool.query(
+    "SELECT * FROM receptionist_calls WHERE call_sid = $1",
+    [callSid],
+  );
+  return result.rows[0] || null;
+}
+
+// The line a call used, from its call_logs row (which arrives with
+// reconciliation): the dialed number when inbound, the caller ID when
+// outbound. Null while there is no such row, like leadCondition.
+async function callLine(callSid, workspaceId, direction) {
+  const result = await pool.query(
+    `SELECT CASE WHEN $3 = 'outbound' THEN from_number ELSE to_number END AS line
+     FROM call_logs WHERE call_sid = $1 AND workspace_id = $2 LIMIT 1`,
+    [callSid, workspaceId, direction],
+  );
+  return result.rows[0]?.line || null;
+}
+
 async function getOutboundCall(callSid) {
   const result = await pool.query(
     `SELECT * FROM receptionist_calls
@@ -439,6 +460,8 @@ module.exports = {
   startCall,
   startOutboundCall,
   getOutboundCall,
+  getAiCall,
+  callLine,
   setAnsweredBy,
   addOwnerNote,
   hasOpenOutboundCall,

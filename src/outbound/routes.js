@@ -1,5 +1,7 @@
-/* The owner's browser API for AI calls: list agents, check calling hours,
-place a call, and watch, steer or end it. Owners only. */
+/* The browser API for AI calls. Owners list agents, check calling hours and
+place calls. Watching, steering and ending a call, and the Live now list, are
+open to any user for the AI calls on lines they can see (visibility.js); a
+call on a line they can't see answers 404, like an unknown call. */
 
 const { Router } = require("express");
 const store = require("../receptionist/store");
@@ -11,11 +13,11 @@ const { callWindow } = require("./quietHours");
 const live = require("./live");
 const { publish } = require("../messageEvents");
 const { requireOwner } = require("../security");
+const { lineScope, canSee } = require("../visibility");
 const { getOutreachContext } = require("../memory/outreachContext");
 const { buildMemory } = require("../memory/buildMemory");
 
 const router = Router();
-router.use(requireOwner);
 
 const callSidPattern = /^CA[0-9a-f]{32}$/i;
 const MAX_BRIEF = 4000;
@@ -68,6 +70,7 @@ async function agentList(workspaceId) {
 
 router.get(
   "/agents",
+  requireOwner,
   safe(async (req, res) => {
     res.set("Cache-Control", "no-store");
     res.json(await agentList(req.workspace.id));
@@ -78,6 +81,7 @@ router.get(
 // one again and keep End call within reach. Before "/:callSid".
 router.get(
   "/open",
+  requireOwner,
   safe(async (req, res) => {
     res.set("Cache-Control", "no-store");
     const rows = await store.listOpenOutboundCalls(req.workspace.id);
@@ -95,13 +99,14 @@ router.get(
   }),
 );
 
-router.get("/window", (req, res) => {
+router.get("/window", requireOwner, (req, res) => {
   res.set("Cache-Control", "no-store");
   res.json(callWindow(String(req.query.to || "")));
 });
 
 router.post(
   "/",
+  requireOwner,
   safe(async (req, res) => {
     const config = getConfig();
     const body = req.body || {};
@@ -257,11 +262,28 @@ async function placeCall(req, res, { config, body, to, workspaceId }) {
   }
 }
 
-// The row for :callSid, only when it belongs to this workspace.
-async function ownedCall(req) {
+// A call's line, by the best source: the live registry while it is running,
+// the placing line of an outbound call, then its call_logs row (which arrives
+// with reconciliation). Null when none knows it.
+async function lineOf(row) {
+  const registered = live.meta(row.call_sid)?.line;
+  if (registered) return registered;
+  if (row.direction === "outbound" && row.line_number) return row.line_number;
+  return store.callLine(row.call_sid, row.workspace_id, row.direction);
+}
+
+// A call on an unknown line is for owners only, never members.
+const showsLine = (scope, line) =>
+  line ? canSee(scope, line) : scope.all === true;
+
+// The row for :callSid, only when it belongs to this workspace and the user
+// can see its line.
+async function visibleCall(req) {
   if (!callSidPattern.test(req.params.callSid)) return null;
-  const row = await store.getOutboundCall(req.params.callSid);
-  return row && row.workspace_id === req.workspace.id ? row : null;
+  const row = await store.getAiCall(req.params.callSid);
+  if (!row || row.workspace_id !== req.workspace.id) return null;
+  const scope = await lineScope(req.user, req.workspace.id);
+  return showsLine(scope, await lineOf(row)) ? row : null;
 }
 
 // Between the session unregistering and the after-call step committing
@@ -274,8 +296,10 @@ async function snapshot(req, row) {
   const sid = row.call_sid;
   const status = live.get(sid) ? "live" : isEnded(row) ? "ended" : "ringing";
   const contact = await store.findContact(req.workspace.id, row.from_number);
+  const listenEnabled = getConfig().listenEnabled === true;
   return {
     callSid: sid,
+    direction: row.direction,
     status,
     outcome: row.outcome || null,
     transcript:
@@ -286,14 +310,105 @@ async function snapshot(req, row) {
     personName: contact?.name || null,
     to: row.from_number,
     startedAt: row.started_at,
+    canListen: req.user.role === "owner" && listenEnabled,
+    listenEnabled,
   };
 }
+
+// The Live now list: this workspace's registered AI calls on lines the user
+// can see.
+async function liveList(req, scope) {
+  const calls = live
+    .list(req.workspace.id)
+    .filter((call) => showsLine(scope, call.line));
+  return Promise.all(
+    calls.map(async (call) => ({
+      callSid: call.callSid,
+      direction: call.direction,
+      personaName: call.personaName,
+      line: call.line,
+      other: call.other,
+      personName:
+        (await store.findContact(req.workspace.id, call.other))?.name || null,
+      startedAt: call.startedAt,
+    })),
+  );
+}
+
+// Before "/:callSid", which would read "live" as a call SID.
+router.get(
+  "/live",
+  safe(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(await liveList(req, await lineScope(req.user, req.workspace.id)));
+  }),
+);
+
+router.get(
+  "/live/events",
+  safe(async (req, res) => {
+    let scope = await lineScope(req.user, req.workspace.id);
+    let data = await liveList(req, scope);
+    res.set({
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store, no-transform",
+      "X-Accel-Buffering": "no",
+    });
+    res.flushHeaders();
+    let previous;
+    let busy = false;
+    let queued = false;
+    let heartbeat = Date.now();
+    function write() {
+      if (res.writableEnded || res.destroyed) return;
+      const serialized = JSON.stringify(data);
+      if (previous !== serialized) res.write(`data: ${serialized}\n\n`);
+      else if (Date.now() - heartbeat > 15000) {
+        res.write(": heartbeat\n\n");
+        heartbeat = Date.now();
+      }
+      previous = serialized;
+    }
+    write();
+    // The scope is read again only on the timer, so a burst of transcript
+    // changes costs no queries beyond the contact lookups.
+    async function refresh(reloadScope) {
+      if (res.destroyed || res.writableEnded) return;
+      if (busy) {
+        queued = true;
+        return;
+      }
+      busy = true;
+      try {
+        if (reloadScope === true)
+          scope = await lineScope(req.user, req.workspace.id);
+        data = await liveList(req, scope);
+        write();
+      } catch {
+        res.end();
+      } finally {
+        busy = false;
+        if (queued) {
+          queued = false;
+          void refresh();
+        }
+      }
+    }
+    const onChange = () => void refresh();
+    live.events.on("change", onChange);
+    const timer = setInterval(() => void refresh(true), 5000);
+    res.on("close", () => {
+      clearInterval(timer);
+      live.events.off("change", onChange);
+    });
+  }),
+);
 
 router.get(
   "/:callSid",
   safe(async (req, res) => {
     res.set("Cache-Control", "no-store");
-    const row = await ownedCall(req);
+    const row = await visibleCall(req);
     if (!row) return res.sendStatus(404);
     res.json(await snapshot(req, row));
   }),
@@ -303,7 +418,7 @@ router.get(
   "/:callSid/events",
   safe(async (req, res) => {
     const sid = req.params.callSid;
-    let row = await ownedCall(req);
+    let row = await visibleCall(req);
     if (!row) return res.sendStatus(404);
     let data = await snapshot(req, row);
     res.set({
@@ -335,7 +450,7 @@ router.get(
       }
       busy = true;
       try {
-        row = await ownedCall(req);
+        row = await visibleCall(req);
         if (!row) return res.end();
         data = await snapshot(req, row);
         write();
@@ -361,7 +476,7 @@ router.get(
 router.post(
   "/:callSid/notes",
   safe(async (req, res) => {
-    const row = await ownedCall(req);
+    const row = await visibleCall(req);
     if (!row) return res.sendStatus(404);
     const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
     if (!text || text.length > MAX_NOTE)
@@ -386,7 +501,7 @@ router.post(
 router.post(
   "/:callSid/end",
   safe(async (req, res) => {
-    const row = await ownedCall(req);
+    const row = await visibleCall(req);
     if (!row) return res.sendStatus(404);
     if (isEnded(row)) return res.sendStatus(204);
     const controls = live.get(row.call_sid);

@@ -82,3 +82,9 @@ test("the ConversationRelay rate defaults to Twilio's list price and can be chan
   expect(getConfig({ RECEPTIONIST_RELAY_RATE: "free" }).relayRate).toBe(0.07);
   expect(getConfig({ RECEPTIONIST_RELAY_RATE: "-1" }).relayRate).toBe(0.07);
 });
+
+test("listening in is off unless LISTEN_ENABLED is exactly true", () => {
+  expect(getConfig({}).listenEnabled).toBe(false);
+  expect(getConfig({ LISTEN_ENABLED: "yes" }).listenEnabled).toBe(false);
+  expect(getConfig({ LISTEN_ENABLED: "true" }).listenEnabled).toBe(true);
+});

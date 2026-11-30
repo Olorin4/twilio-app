@@ -7,10 +7,15 @@ jest.mock("../../src/receptionist/store", () => ({
   findContact: jest.fn(),
   countContacts: jest.fn(),
   startOutboundCall: jest.fn(),
-  getOutboundCall: jest.fn(),
+  getAiCall: jest.fn(),
   addOwnerNote: jest.fn(),
   numberOfConnection: jest.fn(),
+  callLine: jest.fn(),
   listOpenOutboundCalls: jest.fn(),
+}));
+jest.mock("../../src/visibility", () => ({
+  ...jest.requireActual("../../src/visibility"),
+  lineScope: jest.fn(),
 }));
 jest.mock("../../src/agentProfiles", () => ({
   listProfiles: jest.fn(),
@@ -30,6 +35,7 @@ const { getProvider } = require("../../src/providerContext");
 const { getOutreachContext } = require("../../src/memory/outreachContext");
 const { buildMemory } = require("../../src/memory/buildMemory");
 const { callWindow } = require("../../src/outbound/quietHours");
+const { lineScope } = require("../../src/visibility");
 const live = require("../../src/outbound/live");
 const { publish } = require("../../src/messageEvents");
 const routes = require("../../src/outbound/routes");
@@ -41,6 +47,8 @@ const numberId = "00000000-0000-4000-8000-0000000000c1";
 let counter = 0;
 let sid;
 const to = "+14045550123";
+const hiddenLine = "+14045550999";
+const memberLine = "+14045550000";
 const owner = { id: "00000000-0000-4000-8000-0000000000a1", role: "owner" };
 let user = owner;
 let server;
@@ -112,9 +120,17 @@ beforeEach(() => {
       ),
     },
   });
-  store.getOutboundCall.mockResolvedValue({
+  // Owners see every line except the hidden one; the call has no line yet.
+  lineScope.mockImplementation(async (u) =>
+    u.role === "owner"
+      ? { all: true, hidden: [hiddenLine], visible: [] }
+      : { all: false, hidden: [], visible: [memberLine] },
+  );
+  store.callLine.mockResolvedValue(null);
+  store.getAiCall.mockResolvedValue({
     call_sid: sid,
     workspace_id: ws,
+    direction: "outbound",
     from_number: to,
     provider_connection_id: "conn-1",
     started_at: "2026-11-30T15:00:00.000Z",
@@ -233,7 +249,7 @@ test("lists agents once per AI line", async () => {
   ]);
 });
 
-test("a member gets 403", async () => {
+test("members cannot place a call or list agents: 403", async () => {
   user = { id: "m", role: "member" };
   expect((await place()).status).toBe(403);
   expect((await fetch(origin + "/ai-calls/agents")).status).toBe(403);
@@ -266,7 +282,7 @@ test("lists this workspace's open AI calls for the drawer to reattach", async ()
     },
   ]);
   expect(store.listOpenOutboundCalls).toHaveBeenCalledWith(ws);
-  expect(store.getOutboundCall).not.toHaveBeenCalled();
+  expect(store.getAiCall).not.toHaveBeenCalled();
 });
 
 test("a member can't list open AI calls", async () => {
@@ -338,8 +354,9 @@ test("snapshot reports ringing, then live", async () => {
 });
 
 test("snapshot of another workspace's call is 404", async () => {
-  store.getOutboundCall.mockResolvedValue({
+  store.getAiCall.mockResolvedValue({
     call_sid: sid,
+    direction: "outbound",
     workspace_id: "00000000-0000-4000-8000-0000000000ff",
   });
   expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(404);
@@ -474,5 +491,227 @@ describe("memory", () => {
     await place();
     expect(started().callerNotesSnapshot).toBe("");
     expect(store.countContacts).toHaveBeenCalledWith(ws, to);
+  });
+});
+
+describe("live list and access by line visibility", () => {
+  const sidOf = (n) => `CA${String(n).padStart(32, "0")}`;
+  const other = "+15551230009";
+  const meta = (extra = {}) => ({
+    workspaceId: ws,
+    direction: "inbound",
+    personaName: "Jack",
+    line: memberLine,
+    other,
+    startedAt: "2026-11-30T15:00:00.000Z",
+    ...extra,
+  });
+  const registered = [];
+  const reg = (id, m, controls = {}) => {
+    registered.push(id);
+    live.register(id, controls, m);
+  };
+  afterEach(() => registered.splice(0).forEach((id) => live.unregister(id)));
+  const get = async (path) => (await fetch(origin + path)).json();
+
+  test("GET /live lists an inbound and an outbound call the owner can see, newest first", async () => {
+    reg(
+      sidOf(901),
+      meta({ direction: "inbound", startedAt: "2026-11-30T15:00:00.000Z" }),
+    );
+    reg(
+      sidOf(902),
+      meta({
+        direction: "outbound",
+        other: to,
+        startedAt: "2026-11-30T15:05:00.000Z",
+      }),
+    );
+    const body = await get("/ai-calls/live");
+    expect(body).toEqual([
+      {
+        callSid: sidOf(902),
+        direction: "outbound",
+        personaName: "Jack",
+        line: memberLine,
+        other: to,
+        personName: "Sam",
+        startedAt: "2026-11-30T15:05:00.000Z",
+      },
+      {
+        callSid: sidOf(901),
+        direction: "inbound",
+        personaName: "Jack",
+        line: memberLine,
+        other,
+        personName: "Sam",
+        startedAt: "2026-11-30T15:00:00.000Z",
+      },
+    ]);
+    expect(store.findContact).toHaveBeenCalledWith(ws, other);
+  });
+
+  test("GET /live hides a call on a line hidden from the owner", async () => {
+    reg(sidOf(903), meta({ line: hiddenLine }));
+    reg(sidOf(904), meta());
+    const body = await get("/ai-calls/live");
+    expect(body.map((c) => c.callSid)).toEqual([sidOf(904)]);
+  });
+
+  test("a member sees only calls on lines visible to them", async () => {
+    user = { id: "m", role: "member" };
+    reg(sidOf(905), meta({ line: "+14045550777" }));
+    reg(sidOf(906), meta());
+    const body = await get("/ai-calls/live");
+    expect(body.map((c) => c.callSid)).toEqual([sidOf(906)]);
+  });
+
+  test("GET /live leaves out another workspace's calls and a null personName stays null", async () => {
+    store.findContact.mockResolvedValue(null);
+    reg(sidOf(907), meta({ workspaceId: "other-ws" }));
+    reg(sidOf(908), meta());
+    const body = await get("/ai-calls/live");
+    expect(body).toHaveLength(1);
+    expect(body[0].personName).toBeNull();
+  });
+
+  test("a call with no known line is shown to an owner, never to a member", async () => {
+    reg(sidOf(909), meta({ line: undefined }));
+    expect((await get("/ai-calls/live")).map((c) => c.callSid)).toEqual([
+      sidOf(909),
+    ]);
+    user = { id: "m", role: "member" };
+    expect(await get("/ai-calls/live")).toEqual([]);
+  });
+
+  test("GET /live/events streams the list", async () => {
+    reg(sidOf(910), meta());
+    const controller = new AbortController();
+    const res = await fetch(origin + "/ai-calls/live/events", {
+      signal: controller.signal,
+    });
+    expect(res.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const { value } = await res.body.getReader().read();
+    expect(Buffer.from(value).toString()).toContain(sidOf(910));
+    const before = live.events.listenerCount("change");
+    controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(live.events.listenerCount("change")).toBe(before - 1);
+  });
+
+  const inboundRow = (extra = {}) => ({
+    call_sid: sid,
+    workspace_id: ws,
+    direction: "inbound",
+    from_number: other,
+    started_at: "2026-11-30T15:00:00.000Z",
+    ended_at: null,
+    ...extra,
+  });
+
+  test("GET /:callSid of an inbound call on an invisible line is 404 for a member", async () => {
+    user = { id: "m", role: "member" };
+    store.getAiCall.mockResolvedValue(inboundRow());
+    store.callLine.mockResolvedValue("+14045550777");
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(404);
+    expect((await fetch(origin + `/ai-calls/${sid}/events`)).status).toBe(404);
+    expect((await post(`/ai-calls/${sid}/end`, {})).status).toBe(404);
+    expect((await post(`/ai-calls/${sid}/notes`, { text: "x" })).status).toBe(
+      404,
+    );
+  });
+
+  test("a member reads an inbound call on a visible line, from the registry or call_logs", async () => {
+    user = { id: "m", role: "member" };
+    store.getAiCall.mockResolvedValue(inboundRow());
+    reg(sid, meta());
+    const body = await get(`/ai-calls/${sid}`);
+    expect(body).toMatchObject({
+      direction: "inbound",
+      status: "live",
+      to: other,
+      canListen: false,
+    });
+    live.unregister(sid);
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(404);
+    store.callLine.mockResolvedValue(memberLine);
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(200);
+    expect(store.callLine).toHaveBeenCalledWith(sid, ws, "inbound");
+  });
+
+  test("an outbound call is judged by its line_number, and unknown lines are owners-only", async () => {
+    user = { id: "m", role: "member" };
+    store.getAiCall.mockResolvedValue({
+      ...inboundRow(),
+      direction: "outbound",
+      line_number: memberLine,
+    });
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(200);
+    store.getAiCall.mockResolvedValue({
+      ...inboundRow(),
+      direction: "outbound",
+      line_number: null,
+    });
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(404);
+    user = owner;
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(200);
+    store.getAiCall.mockResolvedValue({
+      ...inboundRow(),
+      direction: "outbound",
+      line_number: hiddenLine,
+    });
+    expect((await fetch(origin + `/ai-calls/${sid}`)).status).toBe(404);
+  });
+
+  test("POST /:callSid/notes on an inbound live call calls controls.ownerNote and store.addOwnerNote", async () => {
+    store.getAiCall.mockResolvedValue(inboundRow());
+    const ownerNote = jest.fn();
+    reg(sid, meta(), { ownerNote, endByOwner: jest.fn() });
+    const res = await post(`/ai-calls/${sid}/notes`, { text: "ask for MC" });
+    expect(res.status).toBe(204);
+    expect(ownerNote).toHaveBeenCalledWith("ask for MC");
+    expect(store.addOwnerNote).toHaveBeenCalledWith(
+      sid,
+      expect.objectContaining({ text: "ask for MC", by: owner.id }),
+    );
+  });
+
+  test("POST /:callSid/end on an inbound live call calls controls.endByOwner", async () => {
+    store.getAiCall.mockResolvedValue(inboundRow());
+    const endByOwner = jest.fn();
+    reg(sid, meta(), { ownerNote: jest.fn(), endByOwner });
+    expect((await post(`/ai-calls/${sid}/end`, {})).status).toBe(204);
+    expect(endByOwner).toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test("members cannot POST / (place a call): 403", async () => {
+    user = { id: "m", role: "member" };
+    expect((await place()).status).toBe(403);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  test("the snapshot says canListen only for an owner with LISTEN_ENABLED", async () => {
+    store.getAiCall.mockResolvedValue(inboundRow());
+    reg(sid, meta());
+    delete process.env.LISTEN_ENABLED;
+    expect(await get(`/ai-calls/${sid}`)).toMatchObject({
+      canListen: false,
+      listenEnabled: false,
+    });
+    process.env.LISTEN_ENABLED = "true";
+    try {
+      expect(await get(`/ai-calls/${sid}`)).toMatchObject({
+        canListen: true,
+        listenEnabled: true,
+      });
+      user = { id: "m", role: "member" };
+      expect(await get(`/ai-calls/${sid}`)).toMatchObject({
+        canListen: false,
+        listenEnabled: true,
+      });
+    } finally {
+      delete process.env.LISTEN_ENABLED;
+    }
   });
 });
