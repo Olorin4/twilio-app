@@ -32,6 +32,11 @@ const toLead = (row) => ({
   summary: row.summary,
   script: row.script,
   transcript: row.transcript,
+  direction: row.direction || "inbound",
+  brief: row.brief ?? null,
+  briefAnswers: row.details?.briefAnswers ?? [],
+  placedBy: row.placed_by ?? null,
+  answeredBy: row.answered_by ?? null,
   // The agent that took the call; null for calls from before agent profiles.
   agentKind: row.agent_kind,
   agentPersonaName: row.agent_persona_name,

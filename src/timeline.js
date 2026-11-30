@@ -191,8 +191,9 @@ function timelineQuery(conditions) {
         AND (m.from_number = $3 OR m.to_number = $3)
         AND ${texts.sql}
       UNION ALL
-      SELECT 'agent_call'::text, c.call_sid, c.started_at, 'inbound',
-        (SELECT lc.to_number FROM call_logs lc WHERE lc.call_sid = c.call_sid
+      SELECT 'agent_call'::text, c.call_sid, c.started_at,
+        COALESCE(c.direction, 'inbound'),
+        (SELECT CASE WHEN c.direction = 'outbound' THEN lc.from_number ELSE lc.to_number END FROM call_logs lc WHERE lc.call_sid = c.call_sid
            AND lc.workspace_id = c.workspace_id ORDER BY lc.id LIMIT 1),
         ${columns({
           outcome: "COALESCE(c.outcome, 'failed')",

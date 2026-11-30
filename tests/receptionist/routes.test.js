@@ -96,6 +96,12 @@ test("GET /leads maps rows to camelCase", async () => {
       summary: "Two dry vans.",
       script: { opener: "Hi" },
       transcript: [{ role: "caller", text: "hi" }],
+      // An inbound row: the outbound fields are empty.
+      direction: "inbound",
+      brief: null,
+      briefAnswers: [],
+      placedBy: null,
+      answeredBy: null,
     },
   ]);
   expect(lineScope).toHaveBeenCalledWith(member, ws);
@@ -182,4 +188,25 @@ test("GET /leads names the agent that took the call, null for old calls", async 
   const [ava, old] = await (await fetch(`${origin}/leads`)).json();
   expect(ava).toMatchObject({ agentKind: "support", agentPersonaName: "Ava" });
   expect(old).toMatchObject({ agentKind: null, agentPersonaName: null });
+});
+
+test("lead JSON includes direction and brief answers", async () => {
+  store.listCalls.mockResolvedValue([
+    {
+      call_sid: sid,
+      direction: "outbound",
+      brief: "Ask about the load",
+      details: { briefAnswers: [{ question: "Rate?", answer: "$2" }] },
+      placed_by: "user-1",
+      answered_by: "human",
+    },
+  ]);
+  const [out] = await (await fetch(`${origin}/leads`)).json();
+  expect(out).toMatchObject({
+    direction: "outbound",
+    brief: "Ask about the load",
+    briefAnswers: [{ question: "Rate?", answer: "$2" }],
+    placedBy: "user-1",
+    answeredBy: "human",
+  });
 });

@@ -13,7 +13,7 @@ call row is missing is visible to owners only. No scope sees nothing. */
 function leadCondition(scope, firstParam) {
   const line = lineCondition(
     scope,
-    "vc.to_number",
+    "CASE WHEN c.direction = 'outbound' THEN vc.from_number ELSE vc.to_number END",
     "vc.from_number",
     firstParam,
   );
@@ -259,7 +259,8 @@ async function listCalls(workspaceId, scope, limit = 50) {
        COALESCE(c.outcome, 'failed') AS outcome, c.status, c.caller_name,
        c.company, c.mc_number, c.usdot, c.mc_verified, c.callback_number,
        c.callback_promise, c.carrier, c.details, c.summary, c.script,
-       c.transcript, p.kind AS agent_kind,
+       c.transcript, c.direction, c.brief, c.placed_by, c.answered_by,
+       p.kind AS agent_kind,
        p.persona_name AS agent_persona_name
      FROM receptionist_calls c
      LEFT JOIN agent_profiles p

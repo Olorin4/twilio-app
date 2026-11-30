@@ -236,3 +236,16 @@ test("setAnsweredBy records the verdict on an outbound call of the workspace onl
   expect(sql).toMatch(/direction = 'outbound'/);
   expect(params).toEqual([sid, "machine_end_beep", ws]);
 });
+
+test("a member who may see the agent's line sees its outbound call", async () => {
+  pool.query.mockResolvedValue({ rows: [] });
+  const member = { all: false, clientPrefix: null, visible: ["+15550000001"] };
+  await store.listCalls(ws, member);
+  const [sql, params] = pool.query.mock.calls[0];
+  // The agent's line is the call row's from_number when outbound, its
+  // to_number when inbound; the params are the same visible lines.
+  expect(sql).toMatch(
+    /CASE WHEN c\.direction = 'outbound' THEN vc\.from_number ELSE vc\.to_number END/,
+  );
+  expect(params.slice(-3)).toEqual([null, ["+15550000001"], false]);
+});

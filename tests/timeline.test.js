@@ -585,3 +585,37 @@ test("a database failure is a 500 without details", async () => {
   });
   console.error.mockRestore();
 });
+
+test("timeline AI entry carries direction", async () => {
+  answer({
+    rows: [
+      {
+        kind: "agent_call",
+        id: "CA5",
+        at: "2026-11-24T12:00:00.000000Z",
+        direction: "outbound",
+        line: SHARED,
+        outcome: "lead",
+        summary: "Asked",
+        call_sid: "CA5",
+      },
+    ],
+  });
+  const res = response();
+  await handler()(
+    {
+      user: { id: MEMBER, role: "member" },
+      workspace: { id: W },
+      params: { phone: CALLER },
+      query: {},
+    },
+    res,
+  );
+  expect(res.json.mock.calls[0][0].entries[0].direction).toBe("outbound");
+  // The row's own direction and its agent line, not a fixed inbound.
+  const [sql] = timelineCall();
+  expect(sql).toContain("COALESCE(c.direction, 'inbound')");
+  expect(sql).toContain(
+    "CASE WHEN c.direction = 'outbound' THEN lc.from_number ELSE lc.to_number END",
+  );
+});
