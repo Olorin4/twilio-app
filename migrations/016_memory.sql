@@ -24,4 +24,10 @@ ALTER TABLE receptionist_calls
 ALTER TABLE receptionist_calls
   ADD COLUMN IF NOT EXISTS line_number text;
 
+-- Whether STIR/SHAKEN fully verified an inbound AI call's caller ID. Memory
+-- uses an inbound call only when it did, so a faked caller ID cannot plant
+-- claims in someone's history. Null for outbound calls and older rows.
+ALTER TABLE receptionist_calls
+  ADD COLUMN IF NOT EXISTS caller_verified boolean;
+
 COMMIT;

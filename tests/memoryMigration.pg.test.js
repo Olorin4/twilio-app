@@ -84,7 +84,11 @@ suite("Migration 016 (memory) against PostgreSQL", () => {
 
   test("016 adds outreach_context, memory_snapshot and line_number, rerunnable", async () => {
     expect(await columns("receptionist_calls")).toEqual(
-      expect.arrayContaining(["memory_snapshot", "line_number"]),
+      expect.arrayContaining([
+        "memory_snapshot",
+        "line_number",
+        "caller_verified",
+      ]),
     );
     expect(await columns("outreach_context")).toEqual(
       expect.arrayContaining([
@@ -120,5 +124,9 @@ suite("Migration 016 (memory) against PostgreSQL", () => {
     });
     expect(placed.line_number).toBe("+12025550111");
     expect((await insertCall({})).line_number).toBeNull();
+    expect((await insertCall({ caller_verified: true })).caller_verified).toBe(
+      true,
+    );
+    expect((await insertCall({})).caller_verified).toBeNull();
   });
 });

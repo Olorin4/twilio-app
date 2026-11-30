@@ -250,6 +250,7 @@ describe("agentTwiml", () => {
       connectionId: null,
       from: "+15551230009",
       agentProfileId: jackId,
+      callerVerified: false,
     });
     const token = /name="token" value="([^"]+)"/.exec(xml)[1];
     expect(tokens.consume(token, sid)).toEqual({
@@ -285,7 +286,10 @@ describe("agentTwiml", () => {
       from: "+15551230009",
       agentProfileId: supportId,
     };
-    expect(store.startCall).toHaveBeenCalledWith(context);
+    expect(store.startCall).toHaveBeenCalledWith({
+      ...context,
+      callerVerified: false,
+    });
     const token = /name="token" value="([^"]+)"/.exec(xml)[1];
     expect(tokens.consume(token, sid)).toEqual(context);
     expect(context.workspaceId).not.toBe(ws);
@@ -313,6 +317,7 @@ describe("agentTwiml", () => {
       connectionId: id,
       from: body.From,
       agentProfileId: supportId,
+      callerVerified: true,
     });
     const token = /name="token" value="([^"]+)"/.exec(xml)[1];
     const context = tokens.consume(token, sid);
@@ -458,6 +463,7 @@ describe("agentTwiml", () => {
       connectionId: null,
       from: body.From,
       agentProfileId: jackId,
+      callerVerified: true,
     });
     // No attestation, nothing carried.
     xml = await agentTwiml({ body });

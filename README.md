@@ -457,6 +457,10 @@ Inbound rules:
 
 - Memory is given only for STIR/SHAKEN A-attested callers, so a spoofed number
   cannot feed text into the prompt.
+- Past inbound AI calls appear in anyone's memory only if that call's caller ID
+  was A-attested too (`receptionist_calls.caller_verified`), so a spoofed call
+  cannot plant claims in a prospect's history. Calls the agent placed always
+  count. Inbound AI calls from before 3b have no attestation and are left out.
 - Returning prospects (saved contacts with an open Outreach deal) reach Jack.
 - Shared numbers: when several saved contacts have the number, the agent gets
   no caller notes. The Outreach part is left out only when Outreach itself

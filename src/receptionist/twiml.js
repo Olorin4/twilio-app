@@ -137,7 +137,12 @@ async function agentTwiml({ body, provider, connection }) {
     };
     // Read beside the row insert, so it adds at most its own short timeout.
     const [, callerNotes] = await Promise.all([
-      store.startCall(context),
+      // Saved on the row so memory uses this call only when the caller ID
+      // was fully verified; the token context stays as it was.
+      store.startCall({
+        ...context,
+        callerVerified: body.StirVerstat === VERIFIED_CALLER,
+      }),
       callerNotesFor(profile.workspaceId, body),
     ]);
     if (expired) {

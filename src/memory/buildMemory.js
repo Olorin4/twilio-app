@@ -136,7 +136,7 @@ async function pageDetails(workspaceId, phone, entries) {
     read(
       agentIds,
       `SELECT c.call_sid, c.direction, c.outcome, c.summary, c.details,
-         p.persona_name
+         c.caller_verified, p.persona_name
        FROM receptionist_calls c
        LEFT JOIN agent_profiles p ON p.id = c.agent_profile_id
        WHERE c.workspace_id = $1 AND c.call_sid = ANY($2::text[])`,
@@ -214,6 +214,9 @@ function sessionText(row, entry) {
   return parts.join(" ") || entry.summary;
 }
 
+const placedByAgent = (row, entry) =>
+  (row?.direction || entry.direction) === "outbound";
+
 function timelineItem(day, entry, details) {
   const theirs = entry.direction !== "outbound";
   switch (entry.kind) {
@@ -233,6 +236,11 @@ function timelineItem(day, entry, details) {
       );
     case "agent_call": {
       const row = details.agent_call.get(entry.id);
+      // A faked caller ID must not plant claims in this person's history:
+      // an inbound AI call counts only when STIR/SHAKEN verified the number.
+      // Calls the agent placed went to the real number.
+      if (!placedByAgent(row, entry) && row?.caller_verified !== true)
+        return null;
       return item(
         day,
         entry.at,

@@ -90,13 +90,21 @@ async function startCall({
   connectionId,
   from,
   agentProfileId,
+  callerVerified,
 }) {
   await pool.query(
     `INSERT INTO receptionist_calls
-       (call_sid, workspace_id, provider_connection_id, from_number, agent_profile_id)
-     VALUES ($1, $2, $3, $4, $5)
+       (call_sid, workspace_id, provider_connection_id, from_number, agent_profile_id, caller_verified)
+     VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (call_sid) DO NOTHING`,
-    [callSid, workspaceId, connectionId || null, from, agentProfileId || null],
+    [
+      callSid,
+      workspaceId,
+      connectionId || null,
+      from,
+      agentProfileId || null,
+      typeof callerVerified === "boolean" ? callerVerified : null,
+    ],
   );
 }
 

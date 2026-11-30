@@ -30,13 +30,27 @@ test("startCall records the call once", async () => {
   const [sql, params] = pool.query.mock.calls[0];
   expect(sql).toMatch(/ON CONFLICT \(call_sid\) DO NOTHING/);
   expect(sql).toMatch(/agent_profile_id/);
-  expect(params).toEqual([sid, ws, null, "+15551230009", profileId]);
+  expect(params).toEqual([sid, ws, null, "+15551230009", profileId, null]);
+});
+
+test("startCall records whether the caller ID was verified", async () => {
+  pool.query.mockResolvedValue({ rowCount: 1 });
+  await store.startCall({
+    callSid: sid,
+    workspaceId: ws,
+    from: "+15551230009",
+    agentProfileId: profileId,
+    callerVerified: true,
+  });
+  const [sql, params] = pool.query.mock.calls[0];
+  expect(sql).toMatch(/caller_verified/);
+  expect(params).toEqual([sid, ws, null, "+15551230009", profileId, true]);
 });
 
 test("startCall without a profile stores a null profile", async () => {
   pool.query.mockResolvedValue({ rowCount: 1 });
   await store.startCall({ callSid: sid, workspaceId: ws, from: "x" });
-  expect(pool.query.mock.calls[0][1]).toEqual([sid, ws, null, "x", null]);
+  expect(pool.query.mock.calls[0][1]).toEqual([sid, ws, null, "x", null, null]);
 });
 
 test("finishCall only closes an open call and serialises json fields", async () => {

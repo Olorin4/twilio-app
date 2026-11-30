@@ -13,6 +13,7 @@ function fakeDb({
   outreachContext = true,
   memorySnapshot = true,
   lineNumber = true,
+  callerVerified = true,
   repairable = 0,
   fail = false,
   moved = false,
@@ -37,6 +38,7 @@ function fakeDb({
               outreach_context_table: outreachContext,
               memory_snapshot_column: memorySnapshot,
               line_number_column: lineNumber,
+              caller_verified_column: callerVerified,
             },
           ],
         };
@@ -101,6 +103,10 @@ test.each([
   [
     { lineNumber: false },
     "Migration 016 (memory) has not run: receptionist_calls.line_number is missing (npm run migrate:memory).",
+  ],
+  [
+    { callerVerified: false },
+    "Migration 016 (memory) has not run: receptionist_calls.caller_verified is missing (npm run migrate:memory).",
   ],
   [
     { repairable: 3 },

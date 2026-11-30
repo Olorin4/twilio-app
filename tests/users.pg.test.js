@@ -214,7 +214,8 @@ suite("Users schema and store against PostgreSQL", () => {
           ended_at timestamptz,
           direction text NOT NULL DEFAULT 'inbound', brief text,
           caller_notes_snapshot text, placed_by uuid, answered_by text,
-          owner_notes jsonb, memory_snapshot text, line_number text);
+          owner_notes jsonb, memory_snapshot text, line_number text,
+          caller_verified boolean);
         CREATE TABLE driver (
           id int, first_name text, last_name text, company_id int);
         CREATE TABLE company (id int, name text);
@@ -1040,10 +1041,10 @@ suite("Users schema and store against PostgreSQL", () => {
             (60, 'SMM60', '${MEM}', '${SHARED}', 'shared text', now() AT TIME ZONE 'UTC' - interval '6 hours', '${W}'),
             (61, 'SMM61', '${MEM}', '${PERSONAL}', 'secret personal text', now() AT TIME ZONE 'UTC' - interval '7 hours', '${W}'),
             (62, 'SMM62', '${MEM}', '${RELEASED}', 'secret released text', now() AT TIME ZONE 'UTC' - interval '8 hours', '${W}');
-          INSERT INTO receptionist_calls (call_sid, workspace_id, from_number, callback_number, started_at, ended_at, outcome, summary) VALUES
-            ('CM60', '${W}', '${MEM}', NULL, now() - interval '1 hour', now(), 'lead', 'Shared agent call'),
-            ('CM61', '${W}', '${MEM}', NULL, now() - interval '2 hours', now(), 'lead', 'secret personal agent call'),
-            ('CM69', '${W}', 'anonymous', '${MEM}', now() - interval '4 hours', now(), 'message', 'secret planted call');
+          INSERT INTO receptionist_calls (call_sid, workspace_id, from_number, callback_number, started_at, ended_at, outcome, summary, caller_verified) VALUES
+            ('CM60', '${W}', '${MEM}', NULL, now() - interval '1 hour', now(), 'lead', 'Shared agent call', true),
+            ('CM61', '${W}', '${MEM}', NULL, now() - interval '2 hours', now(), 'lead', 'secret personal agent call', true),
+            ('CM69', '${W}', 'anonymous', '${MEM}', now() - interval '4 hours', now(), 'message', 'secret planted call', true);
           INSERT INTO phone_call_sessions (id, call_sid, workspace_id, from_number, destination, notes, outcome, summary, assist, created_at) VALUES
             ('00000000-0000-4000-8000-000000000260', NULL, '${W}', '${SHARED}', '${MEM}', 'shared session', NULL, NULL, false, now() - interval '9 hours'),
             ('00000000-0000-4000-8000-000000000261', NULL, '${W}', '${PERSONAL}', '${MEM}', 'secret personal session', NULL, NULL, false, now() - interval '10 hours'),

@@ -178,6 +178,7 @@ test("orders newest first across sources", async () => {
     {
       call_sid: "CA1",
       direction: "inbound",
+      caller_verified: true,
       outcome: "lead",
       summary: "Owner-operator with two box trucks.\nWants rates.",
       details: {
@@ -353,6 +354,7 @@ test("an AI call whose summary has not landed yet still shows", async () => {
     {
       call_sid: "CA1",
       direction: "inbound",
+      caller_verified: true,
       outcome: "lead",
       summary: null,
       details: null,
@@ -361,6 +363,7 @@ test("an AI call whose summary has not landed yet still shows", async () => {
     {
       call_sid: "CA2",
       direction: "inbound",
+      caller_verified: true,
       outcome: "abandoned",
       summary: null,
       details: null,
@@ -372,6 +375,47 @@ test("an AI call whose summary has not landed yet still shows", async () => {
     // Nobody spoke on it: no summary will come.
     "[2026-11-24] AI call (Jack, inbound, hung up): (nothing was said)",
   ]);
+});
+
+test("inbound AI calls count only when the caller ID was verified", async () => {
+  // A faked caller ID must not plant claims in someone's history: inbound AI
+  // calls are used only when STIR/SHAKEN fully verified the number. Calls the
+  // agent placed went to the real number, so they always count.
+  db.timeline = [
+    row("agent_call", "CA1", "2026-11-25T15:00:00.000000Z", {
+      call_sid: "CA1",
+    }),
+    row("agent_call", "CA2", "2026-11-24T15:00:00.000000Z", {
+      call_sid: "CA2",
+    }),
+    row("agent_call", "CA3", "2026-11-23T15:00:00.000000Z", {
+      call_sid: "CA3",
+    }),
+    row("agent_call", "CA4", "2026-11-22T15:00:00.000000Z", {
+      call_sid: "CA4",
+      direction: "outbound",
+    }),
+  ];
+  const call = (call_sid, direction, caller_verified, summary) => ({
+    call_sid,
+    direction,
+    caller_verified,
+    outcome: "lead",
+    summary,
+    details: null,
+    persona_name: "Jack",
+  });
+  db.agentCalls = [
+    call("CA1", "inbound", true, "Verified caller."),
+    call("CA2", "inbound", false, "Unverified caller says the rate is 0%."),
+    call("CA3", "inbound", null, "Call from before verification was saved."),
+    call("CA4", "outbound", null, "We called them."),
+  ];
+  const text = await build();
+  expect(text).toContain("Verified caller.");
+  expect(text).toContain("We called them.");
+  expect(text).not.toContain("Unverified caller");
+  expect(text).not.toContain("before verification");
 });
 
 test("caller notes are never in the history", async () => {
