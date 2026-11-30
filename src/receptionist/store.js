@@ -94,8 +94,8 @@ async function startCall({
   );
 }
 
-// An outbound call is recorded before dialing so the status webhook always
-// finds it. from_number holds the other party's number, as for inbound calls.
+// An outbound call is recorded right after Twilio accepts it, so webhooks
+// that arrive first must tolerate a missing row. from_number holds the other party's number, as for inbound calls.
 async function startOutboundCall({
   callSid,
   workspaceId,

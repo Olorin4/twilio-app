@@ -29,7 +29,9 @@ const routes = require("../../src/outbound/routes");
 const ws = "00000000-0000-4000-8000-000000000001";
 const profileId = "00000000-0000-4000-8000-0000000000b1";
 const numberId = "00000000-0000-4000-8000-0000000000c1";
-const sid = `CA${"1".repeat(32)}`;
+// wasSeen outlives unregister, so each test gets its own call sid.
+let counter = 0;
+let sid;
 const to = "+14045550123";
 const owner = { id: "00000000-0000-4000-8000-0000000000a1", role: "owner" };
 let user = owner;
@@ -64,6 +66,8 @@ const profile = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  counter += 1;
+  sid = `CA${String(counter).padStart(32, "0")}`;
   user = owner;
   process.env.OUTBOUND_AI_ENABLED = "true";
   delete process.env.OUTBOUND_AI_TEST_CALLERS;
@@ -79,6 +83,7 @@ beforeEach(() => {
       agent_profile_id: profileId,
     },
   ]);
+  store.startOutboundCall.mockResolvedValue();
   store.hasOpenOutboundCall.mockResolvedValue(false);
   store.countAgentCalls.mockResolvedValue(0);
   store.findContact.mockResolvedValue({ name: "Sam", notes: "likes email" });
@@ -282,4 +287,56 @@ test("events stream removes its listener when the request closes", async () => {
   controller.abort();
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(live.events.listenerCount(sid)).toBe(before);
+});
+
+test("a call that finished but is not yet closed reads as ended", async () => {
+  live.register(sid, { ownerNote: jest.fn(), endByOwner: jest.fn() });
+  live.unregister(sid);
+  const body = await (await fetch(origin + `/ai-calls/${sid}`)).json();
+  expect(body.status).toBe("ended");
+  const note = await post(`/ai-calls/${sid}/notes`, { text: "late" });
+  expect(note.status).toBe(409);
+  expect((await note.json()).error).toBe("The call has ended.");
+  expect((await post(`/ai-calls/${sid}/end`, {})).status).toBe(204);
+  expect(update).not.toHaveBeenCalled();
+});
+
+test("cancels the call when it cannot be recorded", async () => {
+  store.startOutboundCall.mockRejectedValue(new Error("db down"));
+  const res = await place();
+  expect(res.status).toBe(500);
+  expect(update).toHaveBeenCalledWith({ status: "canceled" });
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringContaining(sid),
+    expect.anything(),
+  );
+});
+
+test("two concurrent submits dial once", async () => {
+  let release;
+  create.mockImplementation(
+    () => new Promise((resolve) => (release = () => resolve({ sid }))),
+  );
+  const first = place();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const second = await place();
+  expect(second.status).toBe(409);
+  release();
+  expect((await first).status).toBe(201);
+  expect(create).toHaveBeenCalledTimes(1);
+  // The key is released afterwards.
+  create.mockResolvedValue({ sid });
+  expect((await place()).status).toBe(201);
+});
+
+test("a Twilio refusal reaches the owner as 502 with its reason", async () => {
+  create.mockRejectedValue(
+    Object.assign(new Error("Number is blocked"), { code: 21215, status: 400 }),
+  );
+  const res = await place();
+  expect(res.status).toBe(502);
+  expect((await res.json()).error).toBe(
+    "Twilio refused the call (code 21215): Number is blocked",
+  );
+  expect(store.startOutboundCall).not.toHaveBeenCalled();
 });

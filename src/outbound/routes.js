@@ -19,6 +19,8 @@ const callSidPattern = /^CA[0-9a-f]{32}$/i;
 const MAX_BRIEF = 4000;
 const MAX_NOTE = 1000;
 
+const pending = new Set();
+
 const safe = (handler) => async (req, res) => {
   try {
     await handler(req, res);
@@ -85,6 +87,25 @@ router.post(
     if (!window.allowed) return res.status(409).json({ error: window.reason });
 
     const workspaceId = req.workspace.id;
+    // The call row is written only after Twilio accepts the call, so a double
+    // submit would pass hasOpenOutboundCall twice. This in-process key closes
+    // that window (one Node process).
+    const key = `${workspaceId}:${to}`;
+    if (pending.has(key))
+      return res
+        .status(409)
+        .json({ error: "An AI call to this number is already in progress." });
+    pending.add(key);
+    try {
+      return await placeCall(req, res, { config, body, to, workspaceId });
+    } finally {
+      pending.delete(key);
+    }
+  }),
+);
+
+async function placeCall(req, res, { config, body, to, workspaceId }) {
+  {
     const agents = await agentList(workspaceId);
     const agent = agents.find(
       (item) =>
@@ -114,34 +135,66 @@ router.post(
     const contact = await store.findContact(workspaceId, to);
     const provider = await getProvider(workspaceId, agent.numberId);
     const base = `${(process.env.TWILIO_WEBHOOK_BASE_URL || "").replace(/\/$/, "")}/webhooks/${provider.id}/receptionist/outbound`;
-    const call = await provider.client.calls.create({
-      from: provider.phoneNumber,
-      to,
-      url: `${base}/answer`,
-      statusCallback: `${base}/status`,
-      statusCallbackEvent: ["completed"],
-      statusCallbackMethod: "POST",
-      machineDetection: "DetectMessageEnd",
-      asyncAmd: "true",
-      asyncAmdStatusCallback: `${base}/amd`,
-      asyncAmdStatusCallbackMethod: "POST",
-      timeout: config.outboundRingSeconds,
-      timeLimit: config.maxCallSeconds,
-    });
-    await store.startOutboundCall({
-      callSid: call.sid,
-      workspaceId,
-      connectionId: provider.id,
-      to,
-      agentProfileId: profile.id,
-      brief,
-      callerNotesSnapshot: contact?.notes || null,
-      placedBy: req.user.id,
-    });
+    let call;
+    try {
+      call = await provider.client.calls.create({
+        from: provider.phoneNumber,
+        to,
+        url: `${base}/answer`,
+        statusCallback: `${base}/status`,
+        statusCallbackEvent: ["completed"],
+        statusCallbackMethod: "POST",
+        machineDetection: "DetectMessageEnd",
+        asyncAmd: "true",
+        asyncAmdStatusCallback: `${base}/amd`,
+        asyncAmdStatusCallbackMethod: "POST",
+        timeout: config.outboundRingSeconds,
+        timeLimit: config.maxCallSeconds,
+      });
+    } catch (error) {
+      // A Twilio REST error: show the owner why (no credentials in it).
+      if (Number.isInteger(error?.code) && error?.status) {
+        console.error(
+          `Twilio refused the AI call (code ${error.code}): ${error.message}`,
+        );
+        return res.status(502).json({
+          error: `Twilio refused the call (code ${error.code}): ${error.message}`,
+        });
+      }
+      throw error;
+    }
+    try {
+      await store.startOutboundCall({
+        callSid: call.sid,
+        workspaceId,
+        connectionId: provider.id,
+        to,
+        agentProfileId: profile.id,
+        brief,
+        callerNotesSnapshot: contact?.notes || null,
+        placedBy: req.user.id,
+      });
+    } catch (error) {
+      // Nothing tracks this call, so hang it up rather than leave it billing.
+      console.error(
+        `AI call ${call.sid} was placed but not recorded:`,
+        error.code || error.message,
+      );
+      await provider.client
+        .calls(call.sid)
+        .update({ status: "canceled" })
+        .catch((cancelError) =>
+          console.error(
+            `Could not cancel unrecorded AI call ${call.sid}:`,
+            cancelError.message,
+          ),
+        );
+      throw error;
+    }
     publish();
     return res.status(201).json({ callSid: call.sid });
-  }),
-);
+  }
+}
 
 // The row for :callSid, only when it belongs to this workspace.
 async function ownedCall(req) {
@@ -150,16 +203,24 @@ async function ownedCall(req) {
   return row && row.workspace_id === req.workspace.id ? row : null;
 }
 
+// Between the session unregistering and the after-call step committing
+// ended_at, a call that was seen live is over, not ringing.
+const isEnded = (row) =>
+  Boolean(row.ended_at) ||
+  (!live.get(row.call_sid) && live.wasSeen(row.call_sid));
+
 async function snapshot(req, row) {
   const sid = row.call_sid;
-  const status = live.get(sid) ? "live" : row.ended_at ? "ended" : "ringing";
+  const status = live.get(sid) ? "live" : isEnded(row) ? "ended" : "ringing";
   const contact = await store.findContact(req.workspace.id, row.from_number);
   return {
     callSid: sid,
     status,
     outcome: row.outcome || null,
     transcript:
-      status === "ended" ? row.transcript || [] : live.readTranscript(sid),
+      status === "ended"
+        ? row.transcript || live.readTranscript(sid)
+        : live.readTranscript(sid),
     brief: row.brief || "",
     personName: contact?.name || null,
     to: row.from_number,
@@ -246,7 +307,7 @@ router.post(
       return res
         .status(400)
         .json({ error: `Write a note of up to ${MAX_NOTE} characters.` });
-    if (row.ended_at)
+    if (isEnded(row))
       return res.status(409).json({ error: "The call has ended." });
     const controls = live.get(row.call_sid);
     if (!controls)
@@ -266,7 +327,7 @@ router.post(
   safe(async (req, res) => {
     const row = await ownedCall(req);
     if (!row) return res.sendStatus(404);
-    if (row.ended_at) return res.sendStatus(204);
+    if (isEnded(row)) return res.sendStatus(204);
     const controls = live.get(row.call_sid);
     if (controls) controls.endByOwner();
     else {
