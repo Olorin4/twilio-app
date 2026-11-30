@@ -1,0 +1,63 @@
+const live = require("../../src/outbound/live");
+
+describe("outbound live registry", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    live.unregister("CA1");
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+  });
+
+  test("register makes the controls available and emits", () => {
+    const listener = jest.fn();
+    live.events.on("CA1", listener);
+    const controls = {
+      ownerNote: jest.fn(),
+      endByOwner: jest.fn(),
+      machineVerdict: jest.fn(),
+    };
+    live.register("CA1", controls);
+    expect(live.get("CA1")).toBe(controls);
+    expect(listener).toHaveBeenCalledTimes(1);
+    live.events.off("CA1", listener);
+  });
+
+  test("events also emit the callSid on a shared channel", () => {
+    const listener = jest.fn();
+    live.events.on("change", listener);
+    live.register("CA1", {});
+    live.publishTranscript("CA1", [{ role: "agent", text: "hi" }]);
+    live.unregister("CA1");
+    expect(listener.mock.calls.map((c) => c[0])).toEqual(["CA1", "CA1", "CA1"]);
+    live.events.off("change", listener);
+  });
+
+  test("publishTranscript stores entries and emits", () => {
+    const listener = jest.fn();
+    live.events.on("change", listener);
+    const entries = [{ role: "caller", text: "hello" }];
+    live.publishTranscript("CA1", entries);
+    expect(live.readTranscript("CA1")).toEqual(entries);
+    expect(listener).toHaveBeenCalledWith("CA1");
+    live.events.off("change", listener);
+  });
+
+  test("unregister drops controls, keeps transcript 60s, wasSeen for 10 minutes", () => {
+    live.register("CA1", {});
+    live.publishTranscript("CA1", [{ role: "agent", text: "hi" }]);
+    live.unregister("CA1");
+    expect(live.get("CA1")).toBeUndefined();
+    expect(live.readTranscript("CA1")).toHaveLength(1);
+    jest.advanceTimersByTime(59_000);
+    expect(live.readTranscript("CA1")).toHaveLength(1);
+    jest.advanceTimersByTime(1_001);
+    expect(live.readTranscript("CA1")).toEqual([]);
+    expect(live.wasSeen("CA1")).toBe(true);
+    jest.advanceTimersByTime(10 * 60_000);
+    expect(live.wasSeen("CA1")).toBe(false);
+  });
+
+  test("wasSeen is false for a call that never registered", () => {
+    expect(live.wasSeen("CA-never")).toBe(false);
+  });
+});
