@@ -653,6 +653,71 @@ describe("outbound calls", () => {
       withAnswers({ outcome: "not_interested" }),
     );
     await finalize({ ...result, outcome: "voicemail" }, outCtx, deps);
-    expect(store.updateSummary.mock.calls[0][1].outcome).toBe("voicemail");
+    const saved = store.finishCall.mock.calls[0][1];
+    expect(saved.outcome).toBe("voicemail");
+    for (const call of store.updateSummary.mock.calls)
+      expect(call[1].outcome).toBe("voicemail");
+  });
+
+  // A fax, or a voicemail whose greeting came only as partial transcripts,
+  // ends before anyone "spoke": it is still the outcome the app set.
+  test.each([
+    ["no_answer", "No answer."],
+    ["voicemail", "Left a voicemail."],
+  ])(
+    "an app-set %s outcome with nobody speaking keeps its outcome",
+    async (outcome, fixed) => {
+      await finalize(
+        { callSid: sid, outcome, callerSpoke: false, transcript: [] },
+        outCtx,
+        deps,
+      );
+      expect(store.finishCall).toHaveBeenCalledTimes(1);
+      expect(store.finishCall.mock.calls[0][1]).toEqual({
+        outcome,
+        summary: fixed,
+        transcript: [],
+      });
+      expect(deps.summarize).not.toHaveBeenCalled();
+      expect(store.updateSummary).not.toHaveBeenCalled();
+      expect(deps.sendCallEmail).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a voicemail with a spoken greeting is not summarised", async () => {
+    await finalize({ ...result, outcome: "voicemail" }, outCtx, deps);
+    expect(deps.summarize).not.toHaveBeenCalled();
+    expect(store.finishCall.mock.calls[0][1]).toEqual({
+      outcome: "voicemail",
+      summary: "Left a voicemail.",
+      transcript,
+    });
+    expect(store.updateSummary).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  test("an app-set outcome still records its costs", async () => {
+    store.finishCall.mockResolvedValue({
+      call_sid: sid,
+      started_at: started,
+      ended_at: ended,
+      outcome: "voicemail",
+    });
+    await finalize({ ...result, outcome: "voicemail" }, outCtx, deps);
+    expect(store.saveCosts).toHaveBeenCalledTimes(1);
+  });
+
+  test("an inbound call where nobody spoke is still abandoned", async () => {
+    await finalize(
+      {
+        callSid: sid,
+        outcome: "voicemail",
+        callerSpoke: false,
+        transcript: [],
+      },
+      ctx,
+      deps,
+    );
+    expect(store.finishCall.mock.calls[0][1].outcome).toBe("abandoned");
   });
 });

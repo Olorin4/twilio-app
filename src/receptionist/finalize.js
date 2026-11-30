@@ -21,6 +21,12 @@ const { EMAILED_OUTCOMES } = require("./kinds");
 
 // Outcomes the app sets on an outbound call; a summary never replaces them.
 const APP_OUTCOMES = ["voicemail", "no_answer"];
+// What their card says instead: a voicemail greeting or a fax tone is not
+// worth a billed summary.
+const APP_SUMMARIES = {
+  voicemail: "Left a voicemail.",
+  no_answer: "No answer.",
+};
 
 const PROFILE_TIMEOUT_MS = 3000;
 
@@ -124,6 +130,24 @@ async function finalize(result, context, deps = {}) {
     }
   };
 
+  // An outbound call the app closed (voicemail, or a fax: no answer) keeps
+  // that outcome, whether or not a final transcript arrived before the
+  // machine verdict, and gets a fixed summary instead of a model request.
+  if (outbound && APP_OUTCOMES.includes(result.outcome)) {
+    try {
+      const closed = await store.finishCall(callSid, {
+        outcome: result.outcome,
+        summary: APP_SUMMARIES[result.outcome],
+        transcript,
+      });
+      publish();
+      if (closed) await recordCosts(closed);
+    } catch (error) {
+      console.error("Receptionist call save failed:", error.message);
+    }
+    return;
+  }
+
   // Nobody spoke: record it, and spend nothing on a summary.
   if (!result.callerSpoke) {
     try {
@@ -212,11 +236,8 @@ async function finalize(result, context, deps = {}) {
       : null;
   const fields = {
     // A session that failed stays failed, whatever the transcript suggests.
-    // Nor does one the app set on an outbound call (voicemail, no answer).
-    outcome:
-      failed || (outbound && APP_OUTCOMES.includes(result.outcome))
-        ? result.outcome
-        : summary?.outcome || result.outcome,
+    // (Outcomes the app set on an outbound call returned early, above.)
+    outcome: failed ? result.outcome : summary?.outcome || result.outcome,
     callerName: summary?.caller_name || null,
     company: summary?.company || confirmed?.legalName || null,
     mcNumber: confirmed?.mc || summary?.mc_number || null,
