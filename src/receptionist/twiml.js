@@ -64,7 +64,7 @@ function relayTwiml({
 // Past this, the agent answers without the caller's notes rather than wait.
 const NOTES_TIMEOUT_MS = 300;
 
-const NO_CALLER = { notes: "", contactType: null };
+const NO_CALLER = Object.freeze({ notes: "", contactType: null });
 
 // The saved contact's notes and Driver/Broker type for the agent (spec
 // section 2), or none for an unknown or unverified caller (only attestation
@@ -99,7 +99,7 @@ async function callerFor(workspaceId, body) {
         : NO_CALLER,
     )
     .catch((error) => {
-      console.error("Receptionist caller notes unavailable:", error.message);
+      console.error("Receptionist caller notes and type unavailable:", error.message);
       return NO_CALLER;
     });
   try {

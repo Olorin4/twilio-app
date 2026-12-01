@@ -534,6 +534,8 @@ and in the drawer's contact form). Design:
   (attestation A) and exactly one saved contact has that number, marked Driver
   or Broker. A number saved on two or more contacts is not trusted. Any other
   caller gets a message and a callback.
+- The deploy check reports migration 017 as not run until it has
+  (`src/deployCheck.js`).
 - On a call a dispatcher agent places, the open rules always apply, after it
   has made sure it is speaking to the person it called.
 - A placed call that ends with the outcome `urgent` emails the owner, with the

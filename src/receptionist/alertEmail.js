@@ -58,17 +58,19 @@ function body(row, profile) {
     lead || (profile?.kind !== "support" && (row.mc_number || row.usdot))
       ? [authorityLine(row)]
       : [];
+  // On a call the agent placed, the other party is the person it phoned.
+  const placed = row.direction === "outbound";
   const lines = [
-    `Caller: ${oneLine(row.caller_name) || "unknown"}`,
+    `${placed ? "Person" : "Caller"}: ${oneLine(row.caller_name) || "unknown"}`,
     `Company: ${oneLine(row.company) || "unknown"}`,
     ...authority,
     `Call back: ${number || "no number given"}`,
     // A number given on the call came through speech recognition and may be
     // wrong; the number they called from is the check.
     ...(callableNumber(row.from_number) && row.from_number !== number
-      ? [`Called from: ${row.from_number}`]
+      ? [`${placed ? "Number called" : "Called from"}: ${row.from_number}`]
       : []),
-    `Promised: ${oneLine(row.callback_promise) || "no time promised"}`,
+    `${placed ? "Follow-up" : "Promised"}: ${oneLine(row.callback_promise) || "no time promised"}`,
     "",
     "SUMMARY",
     row.summary || "No summary was written for this call.",

@@ -403,3 +403,32 @@ describe("the brief on a call an agent placed", () => {
     expect(body).not.toContain("BRIEF");
   });
 });
+
+describe("urgent placed-call email labels", () => {
+  const outRow = {
+    ...row,
+    direction: "outbound",
+    outcome: "urgent",
+    callback_number: "+15557778888",
+    brief: "Check on the load.",
+  };
+  test("outbound rows say Person, Number called and Follow-up", async () => {
+    await sendJack(outRow, config, { transport });
+    const text = transport.sendMail.mock.calls[0][0].text;
+    expect(text).toContain("Person: Mike Alvarez");
+    expect(text).toContain("Number called: +15551230009");
+    expect(text).toContain("Follow-up: in the next few minutes");
+    expect(text).not.toMatch(/^Caller:|Called from:|Promised:/m);
+  });
+  test("inbound rows keep Caller, Called from and Promised", async () => {
+    await sendJack(
+      { ...row, callback_number: "+15557778888" },
+      config,
+      { transport },
+    );
+    const text = transport.sendMail.mock.calls[0][0].text;
+    expect(text).toContain("Caller: Mike Alvarez");
+    expect(text).toContain("Called from: +15551230009");
+    expect(text).toContain("Promised: in the next few minutes");
+  });
+});

@@ -607,6 +607,22 @@ describe("outbound calls", () => {
     expect(deps.sendCallEmail).toHaveBeenCalledTimes(1);
   });
 
+  test("an outbound call the agent ended urgent stays urgent whatever the summary says, and emails", async () => {
+    deps.summarize.mockResolvedValue(withAnswers({ outcome: "message" }));
+    await finalize({ ...result, outcome: "urgent" }, outCtx, deps);
+    expect(deps.sendCallEmail).toHaveBeenCalledTimes(1);
+    expect(deps.sendCallEmail.mock.calls[0][0].outcome).toBe("urgent");
+    const stored = store.updateSummary.mock.calls.at(-1)[1];
+    expect(stored.outcome).toBe("urgent");
+  });
+
+  test("an inbound call the agent ended urgent still takes the summary's outcome", async () => {
+    deps.summarize.mockResolvedValue(summary({ outcome: "message" }));
+    await finalize({ ...result, outcome: "urgent" }, ctx, deps);
+    const stored = store.updateSummary.mock.calls.at(-1)[1];
+    expect(stored.outcome).toBe("message");
+  });
+
   test("an outbound message sends no email", async () => {
     deps.summarize.mockResolvedValue(withAnswers({ outcome: "message" }));
     await finalize(result, outCtx, deps);

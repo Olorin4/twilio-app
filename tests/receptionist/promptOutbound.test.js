@@ -88,7 +88,7 @@ describe("open dispatch rules on a call the agent places", () => {
 
   test("the dispatch paragraph replaces the fraud rules", () => {
     for (const phrase of [
-      "the driver's pay and settlements",
+      "a driver's own pay and settlements, with that driver only",
       "never anything about another driver, broker or load",
       "confirm you are speaking to the person you called",
       "never accept or confirm a change of bank or payment details",

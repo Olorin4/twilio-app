@@ -119,11 +119,15 @@ function outboundSummaryInstructions({
   const choices = outcomesFor(kind, "outbound")
     .map((name) => `"${name}"`)
     .join(", ");
+  const urgent =
+    kind === "dispatcher"
+      ? ` urgent: a problem that cannot wait, such as trouble on a load that is moving now.`
+      : "";
   return `You prepare the owner of ${companyName} for their own follow-up call. This call was placed by ${persona}, the company's AI phone assistant, to the person. From the transcript and the company knowledge document, fill in the call card.
 
 The owner reads this in the minute before calling the person, so be specific and brief, and write only what the material supports:
 - Take facts about the person only from the transcript. Use null (or "unknown" for interest) when something was not said. Do not guess a name, company or number. The transcript comes from speech recognition, so names and numbers may be misspelled. There is no FMCSA carrier record for this call: carrier_confirmed is always false.
-- outcome: choose the one that fits how the conversation ended, from ${choices}. "not_interested" for a person who does not want what ${persona} called about.
+- outcome: choose the one that fits how the conversation ended, from ${choices}. "not_interested" for a person who does not want what ${persona} called about.${urgent}
 - brief_answers: one entry for each question or item the brief asks about, in the order the brief gives them. question is the brief's question in a few words; answer is what the person said, or null when it was not answered or not asked.
 - callback_number: only a number the person gave during the call, in the form +1XXXXXXXXXX. Otherwise null.
 - callback_promise: what ${persona} told the person about when they will hear back, or null if nothing was promised.

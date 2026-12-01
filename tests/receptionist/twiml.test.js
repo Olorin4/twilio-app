@@ -489,16 +489,18 @@ describe("agentTwiml", () => {
     });
 
     test("an unverified or missing attestation carries no type", async () => {
-      store.findContact.mockResolvedValue({
-        name: "D",
-        notes: null,
-        contact_type: "driver",
-      });
-      expect(
-        await typeOf({ ...body, StirVerstat: "TN-Validation-Passed-B" }),
-      ).toBeUndefined();
-      expect(await typeOf(body)).toBeUndefined();
-      store.findContact.mockReset();
+      const driver = { name: "D", notes: null, contact_type: "driver" };
+      try {
+        store.findContact.mockResolvedValueOnce(driver);
+        expect(
+          await typeOf({ ...body, StirVerstat: "TN-Validation-Passed-B" }),
+        ).toBeUndefined();
+        store.findContact.mockResolvedValueOnce(driver);
+        expect(await typeOf(body)).toBeUndefined();
+      } finally {
+        // A failure above must not leave a queued answer for the next test.
+        store.findContact.mockReset();
+      }
     });
 
     test("the type does not depend on memory being on", async () => {

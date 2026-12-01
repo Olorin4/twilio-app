@@ -240,7 +240,12 @@ async function finalize(result, context, deps = {}) {
   const fields = {
     // A session that failed stays failed, whatever the transcript suggests.
     // (Outcomes the app set on an outbound call returned early, above.)
-    outcome: failed ? result.outcome : summary?.outcome || result.outcome,
+    // An outbound call the agent ended urgent stays urgent: the summary model
+    // is not told to decide that, and the owner's email depends on it.
+    outcome:
+      failed || (outbound && result.outcome === "urgent")
+        ? result.outcome
+        : summary?.outcome || result.outcome,
     callerName: summary?.caller_name || null,
     company: summary?.company || confirmed?.legalName || null,
     mcNumber: confirmed?.mc || summary?.mc_number || null,

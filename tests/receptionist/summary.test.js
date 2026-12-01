@@ -321,6 +321,30 @@ describe("outbound", () => {
     ).toBe(false);
   });
 
+  test("dispatcher outbound instructions define urgent; receptionist's do not", async () => {
+    const run = async (profile) => {
+      const client = clientReturning({
+        stop_reason: "end_turn",
+        parsed_output: { ...outParsed, outcome: "urgent" },
+      });
+      await summarize({
+        client,
+        config,
+        transcript,
+        carrier: null,
+        context,
+        profile,
+        direction: "outbound",
+        brief: "Check in.",
+      });
+      return client.messages.parse.mock.calls[0][0].system[0].text;
+    };
+    const urgent =
+      "urgent: a problem that cannot wait, such as trouble on a load that is moving now";
+    expect(await run({ ...JACK, kind: "dispatcher" })).toContain(urgent);
+    expect(await run(JACK)).not.toContain(urgent);
+  });
+
   test("the outbound request carries the brief and its own instructions", async () => {
     const client = clientReturning({
       stop_reason: "end_turn",

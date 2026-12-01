@@ -678,7 +678,7 @@ describe("open dispatch rules", () => {
     "do not discuss the details of a specific load, rate, payment or account";
   // One phrase for each point the dispatch paragraph must make (spec 4.2).
   const DISPATCH = [
-    "the driver's pay and settlements",
+    "a driver's own pay and settlements, with that driver only",
     "never anything about another driver, broker or load",
     "confirm you are speaking to the person you called",
     "never accept or confirm a change of bank or payment details",
