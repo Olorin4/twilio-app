@@ -1373,6 +1373,7 @@ h1 {
   color: #b36b61;
 }
 .contact-form-grid input,
+.contact-form-grid select,
 .contact-form-grid textarea {
   width: 100%;
   border: 1px solid #dfe7dd;
@@ -2386,6 +2387,7 @@ person and the live AI call. The brief has the keypad's exact size (four
 }
 .about-notes textarea,
 .about-add textarea,
+.about-add select,
 .about-add input,
 .ai-note {
   display: block;

@@ -4,6 +4,7 @@ import { apiFetch } from "./api";
 import { Script } from "./Leads";
 import { callerIdNote } from "./leadCard.mjs";
 import { findContact, latestAiCall } from "./aiCall.mjs";
+import { CONTACT_TYPES, contactTypeBody } from "./contactType.mjs";
 import {
   asOfLabel,
   dueLabel,
@@ -160,7 +161,7 @@ export default function AboutPerson({
   const saveAgain = useRef(false);
   latestNotes.current = notes;
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", notes: "" });
+  const [form, setForm] = useState({ name: "", notes: "", contactType: "" });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -197,6 +198,8 @@ export default function AboutPerson({
     };
   }, [workspaceId, phone]);
 
+  // contactType is sent only when the fields carry it: a PUT without the key
+  // keeps the stored type, so the notes autosave never touches it.
   const save = async (fields) => {
     const response = await apiFetch(
       fields.id ? `/contacts/${fields.id}` : "/contacts",
@@ -213,6 +216,9 @@ export default function AboutPerson({
           company: fields.company || "",
           email: fields.email || "",
           notes: fields.notes || "",
+          ...("contactType" in fields && {
+            contactType: contactTypeBody(fields.contactType),
+          }),
         }),
       },
     );
@@ -238,6 +244,7 @@ export default function AboutPerson({
     saving.current = true;
     setNoteState({ saving: true, error: "" });
     try {
+      // The row carries contact_type, not contactType: the key is omitted.
       await save({ ...contact, notes: text });
       savedNotes.current = text;
       setNoteState({ saving: false, error: "" });
@@ -258,7 +265,11 @@ export default function AboutPerson({
     if (noteState.saving) return;
     setNoteState({ saving: true, error: "" });
     try {
-      const created = await save({ name: form.name.trim(), notes: form.notes });
+      const created = await save({
+        name: form.name.trim(),
+        notes: form.notes,
+        contactType: form.contactType,
+      });
       setNotes(created.notes || "");
       savedNotes.current = created.notes || "";
       setAdding(false);
@@ -335,6 +346,21 @@ export default function AboutPerson({
                 }
                 placeholder="Full name"
               />
+            </label>
+            <label>
+              Type
+              <select
+                value={form.contactType}
+                onChange={(event) =>
+                  setForm({ ...form, contactType: event.target.value })
+                }
+              >
+                {CONTACT_TYPES.map((type) => (
+                  <option key={type.value} value={type.value}>
+                    {type.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Note

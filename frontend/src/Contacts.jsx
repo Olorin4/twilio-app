@@ -14,8 +14,20 @@ import Pagination from "./Pagination";
 import ActivityTable from "./ActivityTable";
 import { apiFetch } from "./api";
 import { isTimelinePhone } from "./timeline.mjs";
+import {
+  CONTACT_TYPES,
+  contactTypeBody,
+  contactTypeLabel,
+} from "./contactType.mjs";
 
-const emptyContact = { name: "", phone: "", company: "", email: "", notes: "" };
+const emptyContact = {
+  name: "",
+  phone: "",
+  company: "",
+  email: "",
+  notes: "",
+  contactType: "",
+};
 const initialLetters = (name) =>
   name
     .trim()
@@ -82,9 +94,12 @@ export default function Contacts({ onDial, onAiCall, onHistory }) {
     setEditing(contact || { id: null });
     setForm(
       contact
-        ? Object.fromEntries(
-            Object.keys(emptyContact).map((key) => [key, contact[key] || ""]),
-          )
+        ? {
+            ...Object.fromEntries(
+              Object.keys(emptyContact).map((key) => [key, contact[key] || ""]),
+            ),
+            contactType: contact.contact_type || "",
+          }
         : { ...emptyContact },
     );
     setFormError("");
@@ -100,7 +115,10 @@ export default function Contacts({ onDial, onAiCall, onHistory }) {
         {
           method: editing.id ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(form),
+          body: JSON.stringify({
+            ...form,
+            contactType: contactTypeBody(form.contactType),
+          }),
         },
       );
       setContacts((items) =>
@@ -197,6 +215,11 @@ export default function Contacts({ onDial, onAiCall, onHistory }) {
                   <strong>{contact.name}</strong>
                   <span>{contact.company || contact.phone}</span>
                   {contact.company && <span>{contact.phone}</span>}
+                  {contactTypeLabel(contact.contact_type) && (
+                    <span className="contact-type">
+                      {contactTypeLabel(contact.contact_type)}
+                    </span>
+                  )}
                   {contact.email && (
                     <span className="contact-email">
                       <Mail size={12} />
@@ -342,6 +365,21 @@ export default function Contacts({ onDial, onAiCall, onHistory }) {
                     }
                     placeholder="Company name"
                   />
+                </label>
+                <label>
+                  Type
+                  <select
+                    value={form.contactType}
+                    onChange={(e) =>
+                      setForm({ ...form, contactType: e.target.value })
+                    }
+                  >
+                    {CONTACT_TYPES.map((type) => (
+                      <option key={type.value} value={type.value}>
+                        {type.label}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <label>
                   Email
