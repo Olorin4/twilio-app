@@ -1,6 +1,6 @@
 # Phase 3d: Sam, the AI dispatcher on the dispatch line
 
-Status: design for the owner's approval. Decisions marked **[owner]** are the owner's own. Decisions marked **[my call]** are proposals the owner can change.
+Status: approved by the owner on 2026-12-01. Decisions marked **[owner]** are the owner's own. Decisions marked **[my call]** are proposals the owner can change.
 
 Phase 3 so far:
 - **3a:** agents place calls with a brief.
@@ -177,7 +177,7 @@ Rollback:
 
 ## 7. Open for the owner
 
-- **The allow list for real calls:** name each driver's and broker's number, or clear the list?
+- **The allow list for real calls: DECIDED [owner], 2026-12-01.** Each driver's and broker's number is added to `OUTBOUND_AI_TEST_CALLERS` one by one. The list is never cleared, so Jenny and Sam can call only numbers on it.
 - **Sam's texts:** review Appendix A, the inbound draft and the decisions marked [my call] before Sam goes live.
 
 ## Appendix A: Sam's instructions for calls he places (draft)
