@@ -31,6 +31,7 @@
     "migrate:agent-profiles": "node scripts/migrate-agent-profiles.js",
     "migrate:outbound-ai-calls": "node scripts/migrate-outbound-ai-calls.js",
     "migrate:memory": "node scripts/migrate-memory.js",
+    "migrate:contact-type": "node scripts/migrate-contact-type.js",
     "migrate:users": "node scripts/migrate-users.js",
     "migrate:session-lines": "node scripts/migrate-session-lines.js",
     "users": "node scripts/user-admin.js"

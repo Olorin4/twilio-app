@@ -34,7 +34,10 @@ const SCHEMA_SQL = `SELECT
       AND column_name = 'line_number') AS line_number_column,
     EXISTS (SELECT 1 FROM information_schema.columns
       WHERE table_schema = current_schema() AND table_name = 'receptionist_calls'
-      AND column_name = 'caller_verified') AS caller_verified_column`;
+      AND column_name = 'caller_verified') AS caller_verified_column,
+  EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'phone_contacts'
+      AND column_name = 'contact_type') AS contact_type_column`;
 
 function environmentProblems(env) {
   const problems = [];
@@ -112,6 +115,10 @@ async function databaseProblems(db) {
   if (!schema.caller_verified_column)
     problems.push(
       "Migration 016 (memory) has not run: receptionist_calls.caller_verified is missing (npm run migrate:memory).",
+    );
+  if (!schema.contact_type_column)
+    problems.push(
+      "Migration 017 (contact type) has not run: phone_contacts.contact_type is missing (npm run migrate:contact-type).",
     );
   // Once the main number is a connection line there is no legacy caller ID,
   // so Iron Wing must have a line chosen for calling (see legacyLine.js).

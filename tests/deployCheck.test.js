@@ -14,6 +14,7 @@ function fakeDb({
   memorySnapshot = true,
   lineNumber = true,
   callerVerified = true,
+  contactType = true,
   repairable = 0,
   fail = false,
   moved = false,
@@ -39,6 +40,7 @@ function fakeDb({
               memory_snapshot_column: memorySnapshot,
               line_number_column: lineNumber,
               caller_verified_column: callerVerified,
+              contact_type_column: contactType,
             },
           ],
         };
@@ -107,6 +109,10 @@ test.each([
   [
     { callerVerified: false },
     "Migration 016 (memory) has not run: receptionist_calls.caller_verified is missing (npm run migrate:memory).",
+  ],
+  [
+    { contactType: false },
+    "Migration 017 (contact type) has not run: phone_contacts.contact_type is missing (npm run migrate:contact-type).",
   ],
   [
     { repairable: 3 },

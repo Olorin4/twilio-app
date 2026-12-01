@@ -13,7 +13,7 @@ const workspaceId = (req) => req.workspace?.id || IRON_WING_WORKSPACE_ID;
 
 const router = Router();
 const columns =
-  "id, name, phone, company, email, notes, created_at, updated_at";
+  "id, name, phone, company, email, notes, contact_type, created_at, updated_at";
 const idPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -43,6 +43,12 @@ function validate(body) {
     };
   if (values.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email))
     return { error: "Enter a valid email address." };
+  // undefined = key absent (keep the stored type); null = clear it.
+  const type = body.contactType;
+  if (type === undefined) values.contactType = undefined;
+  else if (type === null || type === "") values.contactType = null;
+  else if (type === "driver" || type === "broker") values.contactType = type;
+  else return { error: "Invalid contact type." };
   return { values };
 }
 
@@ -124,7 +130,7 @@ router.post("/", async (req, res) => {
   if (error) return res.status(400).json({ error });
   try {
     const result = await pool.query(
-      `INSERT INTO phone_contacts (id, name, phone, company, email, notes, workspace_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${columns}`,
+      `INSERT INTO phone_contacts (id, name, phone, company, email, notes, workspace_id, contact_type) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${columns}`,
       [
         randomUUID(),
         values.name,
@@ -133,6 +139,7 @@ router.post("/", async (req, res) => {
         values.email,
         values.notes,
         workspaceId(req),
+        values.contactType ?? null,
       ],
     );
     return res.status(201).json(result.rows[0]);
@@ -150,7 +157,7 @@ router.put("/:id", async (req, res) => {
   if (error) return res.status(400).json({ error });
   try {
     const result = await pool.query(
-      `UPDATE phone_contacts SET name = $2, phone = $3, company = $4, email = $5, notes = $6, updated_at = now() WHERE id = $1 AND workspace_id = $7 RETURNING ${columns}`,
+      `UPDATE phone_contacts SET name = $2, phone = $3, company = $4, email = $5, notes = $6, contact_type = CASE WHEN $8 THEN $9 ELSE contact_type END, updated_at = now() WHERE id = $1 AND workspace_id = $7 RETURNING ${columns}`,
       [
         req.params.id,
         values.name,
@@ -159,6 +166,8 @@ router.put("/:id", async (req, res) => {
         values.email,
         values.notes,
         workspaceId(req),
+        values.contactType !== undefined,
+        values.contactType ?? null,
       ],
     );
     return result.rows.length
