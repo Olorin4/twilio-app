@@ -4,6 +4,7 @@ const {
   toolsFor,
   EMAILED_OUTCOMES,
   defaultDailyLimit,
+  openDispatch,
 } = require("../../src/receptionist/kinds");
 const legacyTools = require("./fixtures/legacy-tools.json");
 
@@ -132,4 +133,17 @@ describe("outbound direction", () => {
       toolsFor("receptionist", true, "outbound").map((t) => t.name),
     ).toEqual(["lookup_carrier", "end_call"]);
   });
+});
+
+test.each([
+  ["dispatcher", "outbound", undefined, true],
+  ["dispatcher", "inbound", "driver", true],
+  ["dispatcher", "inbound", "broker", true],
+  ["dispatcher", "inbound", undefined, false],
+  ["dispatcher", "inbound", "other", false],
+  ["receptionist", "inbound", "driver", false],
+  ["receptionist", "outbound", undefined, false],
+  ["support", "outbound", undefined, false],
+])("openDispatch(%s, %s, %s) is %s", (kind, direction, contactType, open) => {
+  expect(openDispatch({ kind, direction, contactType })).toBe(open);
 });

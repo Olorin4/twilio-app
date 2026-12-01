@@ -174,6 +174,14 @@ function toolsFor(kind, offerIntake = false, direction = "inbound") {
   return [...tools, endCall(kind, kind === "receptionist" && offerIntake)];
 }
 
+// Open dispatch: the agent may discuss loads. Only a dispatcher gets it, on a
+// call it places or from a verified caller saved as a driver or broker.
+const openDispatch = ({ kind, direction, contactType }) =>
+  kind === "dispatcher" &&
+  (direction === "outbound" ||
+    contactType === "driver" ||
+    contactType === "broker");
+
 // Receptionists keep RECEPTIONIST_DAILY_LIMIT (config.dailyLimit, default 3);
 // the other kinds answer a business's own callers, so they get 20.
 function defaultDailyLimit(kind, config = {}) {
@@ -188,4 +196,5 @@ module.exports = {
   EMAILED_OUTCOMES,
   defaultDailyLimit,
   callbackPerson,
+  openDispatch,
 };

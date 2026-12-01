@@ -64,19 +64,22 @@ function relayTwiml({
 // Past this, the agent answers without the caller's notes rather than wait.
 const NOTES_TIMEOUT_MS = 300;
 
-// The saved contact's notes for the agent (spec section 2), or "" for an
-// unknown or unverified caller (only attestation A proves the caller owns
-// the number; any other caller ID can be spoofed, and the notes would then go
-// to a stranger), a number two or more saved contacts share (the notes could
-// be someone else's), or a read that fails or takes too long.
-// Never throws and never waits past NOTES_TIMEOUT_MS: notes are not worth
+const NO_CALLER = { notes: "", contactType: null };
+
+// The saved contact's notes and Driver/Broker type for the agent (spec
+// section 2), or none for an unknown or unverified caller (only attestation
+// A proves the caller owns the number; any other caller ID can be spoofed,
+// and the notes or type would then go to a stranger), a number two or more
+// saved contacts share (they could be someone else's), or a read that fails
+// or takes too long. Both come from the one contact read.
+// Never throws and never waits past NOTES_TIMEOUT_MS: neither is worth
 // failing or delaying a call over.
-async function callerNotesFor(workspaceId, body) {
+async function callerFor(workspaceId, body) {
   if (body.StirVerstat !== VERIFIED_CALLER || !callableNumber(body.From))
-    return "";
+    return NO_CALLER;
   let timer;
   const timeout = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(""), NOTES_TIMEOUT_MS);
+    timer = setTimeout(() => resolve(NO_CALLER), NOTES_TIMEOUT_MS);
   });
   const read = Promise.resolve()
     .then(() =>
@@ -85,10 +88,19 @@ async function callerNotesFor(workspaceId, body) {
         store.countContacts(workspaceId, body.From),
       ]),
     )
-    .then(([contact, count]) => (count === 1 && contact?.notes) || "")
+    .then(([contact, count]) =>
+      count === 1
+        ? {
+            notes: contact?.notes || "",
+            contactType: ["driver", "broker"].includes(contact?.contact_type)
+              ? contact.contact_type
+              : null,
+          }
+        : NO_CALLER,
+    )
     .catch((error) => {
       console.error("Receptionist caller notes unavailable:", error.message);
-      return "";
+      return NO_CALLER;
     });
   try {
     return await Promise.race([read, timeout]);
@@ -138,7 +150,7 @@ async function agentTwiml({ body, provider, connection }) {
       lineNumber: body.To,
     };
     // Read beside the row insert, so it adds at most its own short timeout.
-    const [, callerNotes] = await Promise.all([
+    const [, caller] = await Promise.all([
       // Saved on the row so memory uses this call only when the caller ID
       // was fully verified; the token context stays as it was.
       store.startCall({
@@ -149,7 +161,7 @@ async function agentTwiml({ body, provider, connection }) {
         agentProfileId: context.agentProfileId,
         callerVerified: body.StirVerstat === VERIFIED_CALLER,
       }),
-      callerNotesFor(profile.workspaceId, body),
+      callerFor(profile.workspaceId, body),
     ]);
     if (expired) {
       // The call has already gone down today's path; do not leave a record
@@ -158,13 +170,15 @@ async function agentTwiml({ body, provider, connection }) {
       return null;
     }
     return relayTwiml({
-      // Only a saved contact's notes are carried; the session reads a
-      // missing value as no notes. With memory on, the caller ID's
-      // attestation goes too: the session loads memory only for a verified
-      // caller (spec section 5).
+      // Only a saved contact's notes and type are carried; the session reads
+      // a missing value as none. The type is decided here from the webhook's
+      // attestation, so it does not depend on memory being on. With memory
+      // on, the caller ID's attestation goes too: the session loads memory
+      // only for a verified caller (spec section 5).
       token: tokens.mint({
         ...context,
-        ...(callerNotes ? { callerNotes } : {}),
+        ...(caller.notes ? { callerNotes: caller.notes } : {}),
+        ...(caller.contactType ? { contactType: caller.contactType } : {}),
         ...(config.memoryEnabled && typeof body.StirVerstat === "string"
           ? { stirVerstat: body.StirVerstat }
           : {}),

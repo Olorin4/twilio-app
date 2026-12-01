@@ -253,12 +253,13 @@ async function numberOfConnection(workspaceId, connectionId) {
   return result.rows[0]?.id || null;
 }
 
-// The saved contact for a number in this workspace, for the agent's notes.
+// The saved contact for a number in this workspace, for the agent's notes
+// and Driver/Broker type.
 // Two contacts may share a number; the first in the Contacts list's order
 // wins, the same one every lookup of a number picks.
 async function findContact(workspaceId, phone) {
   const result = await pool.query(
-    `SELECT name, notes FROM phone_contacts
+    `SELECT name, notes, contact_type FROM phone_contacts
      WHERE workspace_id = $1 AND phone = $2
      ORDER BY lower(name), id LIMIT 1`,
     [workspaceId, phone],

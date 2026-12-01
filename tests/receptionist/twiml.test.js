@@ -446,6 +446,83 @@ describe("agentTwiml", () => {
     expect(tokens.consume(token, sid).callerNotes).toBeUndefined();
   });
 
+  describe("the contact type for open dispatch", () => {
+    const typeOf = async (callBody = verified) => {
+      const xml = await agentTwiml({ body: callBody });
+      const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+      return tokens.consume(token, sid).contactType;
+    };
+    beforeEach(() => {
+      decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
+    });
+
+    test("a verified caller's single contact type is carried", async () => {
+      store.findContact.mockResolvedValueOnce({
+        name: "D",
+        notes: null,
+        contact_type: "driver",
+      });
+      expect(await typeOf()).toBe("driver");
+    });
+
+    test("a contact without a type carries none", async () => {
+      store.findContact.mockResolvedValueOnce({
+        name: "D",
+        notes: "n",
+        contact_type: null,
+      });
+      expect(await typeOf()).toBeUndefined();
+    });
+
+    test("a number shared by two contacts carries no type and no notes", async () => {
+      store.findContact.mockResolvedValueOnce({
+        name: "D",
+        notes: "Known.",
+        contact_type: "driver",
+      });
+      store.countContacts.mockResolvedValueOnce(2);
+      const xml = await agentTwiml({ body: verified });
+      const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+      const context = tokens.consume(token, sid);
+      expect(context.contactType).toBeUndefined();
+      expect(context.callerNotes).toBeUndefined();
+    });
+
+    test("an unverified or missing attestation carries no type", async () => {
+      store.findContact.mockResolvedValue({
+        name: "D",
+        notes: null,
+        contact_type: "driver",
+      });
+      expect(
+        await typeOf({ ...body, StirVerstat: "TN-Validation-Passed-B" }),
+      ).toBeUndefined();
+      expect(await typeOf(body)).toBeUndefined();
+      store.findContact.mockReset();
+    });
+
+    test("the type does not depend on memory being on", async () => {
+      process.env.MEMORY_ENABLED = "false";
+      store.findContact.mockResolvedValueOnce({
+        name: "D",
+        notes: null,
+        contact_type: "driver",
+      });
+      expect(await typeOf()).toBe("driver");
+    });
+
+    test("a contact read that never resolves carries no type and the call still connects", async () => {
+      jest.useFakeTimers();
+      store.findContact.mockReturnValueOnce(new Promise(() => {}));
+      let xml;
+      agentTwiml({ body: verified }).then((value) => (xml = value));
+      await jest.advanceTimersByTimeAsync(300);
+      expect(xml).toContain("<ConversationRelay");
+      const token = /name="token" value="([^"]+)"/.exec(xml)[1];
+      expect(tokens.consume(token, sid).contactType).toBeUndefined();
+    });
+  });
+
   test("with memory on the token carries the caller ID's attestation", async () => {
     decideRoute.mockResolvedValue({ agent: true, reason: "ok" });
     process.env.MEMORY_ENABLED = "true";
