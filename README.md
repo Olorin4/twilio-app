@@ -521,6 +521,29 @@ different, and nothing is recorded: the audio is only passed through. Design:
   the tab to `/ai-calls/listen`. Both are WebSocket paths, so any proxy in
   front of the app must pass WebSocket upgrades on them.
 
+### Driver and Broker contacts
+
+A saved contact can be marked Driver or Broker (the Type select in Contacts
+and in the drawer's contact form). Design:
+`docs/superpowers/specs/2026-12-01-phase-3d-sam-dispatcher-design.md`.
+
+- The type matters only to dispatcher agents (Sam). Jenny and the support
+  agent ignore it and keep the fraud rules.
+- On a call to a dispatcher line, the caller gets the open dispatch rules (they
+  may discuss their loads, rates and pay) only when the caller ID is verified
+  (attestation A) and exactly one saved contact has that number, marked Driver
+  or Broker. A number saved on two or more contacts is not trusted. Any other
+  caller gets a message and a callback.
+- On a call a dispatcher agent places, the open rules always apply, after it
+  has made sure it is speaking to the person it called.
+- A placed call that ends with the outcome `urgent` emails the owner, with the
+  brief and its answers. Other outcomes of a placed call send no email.
+- Migration 017 adds `phone_contacts.contact_type` (additive, safe to rerun).
+  Run `npm run migrate:contact-type` against production BEFORE the code is
+  deployed, only when the owner says so.
+- The outbound allow list stays per number: add each driver's and broker's
+  number to `OUTBOUND_AI_TEST_CALLERS` one by one. The list is never cleared.
+
 ### Contact timeline and screen pop
 
 `GET /contacts/:phone/timeline` (E.164 numbers only, 20 items a page, at most
