@@ -73,6 +73,15 @@ function body(row, profile) {
     "SUMMARY",
     row.summary || "No summary was written for this call.",
   ];
+  // A call an agent placed: what it was sent to do, and what it found out.
+  if (row.direction === "outbound") {
+    if (row.brief) lines.push("", "BRIEF", row.brief);
+    if (details.briefAnswers?.length) {
+      lines.push("", "BRIEF ANSWERS");
+      for (const { question, answer } of details.briefAnswers)
+        lines.push(`- ${question}: ${answer ?? "not answered"}`);
+    }
+  }
   // Without a script, the transcript is what the owner has to go on.
   const turns = Array.isArray(row.transcript) ? row.transcript : [];
   if (!row.script && turns.length) {

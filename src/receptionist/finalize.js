@@ -70,6 +70,8 @@ async function loadProfile(getProfile, context) {
 const asRow = (callSid, context, fields, transcript) => ({
   call_sid: callSid,
   from_number: context?.from,
+  direction: context?.direction === "outbound" ? "outbound" : "inbound",
+  brief: context?.brief || null,
   outcome: fields.outcome,
   caller_name: fields.callerName || null,
   company: fields.company || null,
@@ -119,8 +121,9 @@ async function finalize(result, context, deps = {}) {
   // Set once the profile is loaded, below; null when it could not be.
   let profile = null;
   const email = async (row) => {
-    // The owner placed an outbound call and reads its card; no alert.
-    if (outbound) return;
+    // The owner placed an outbound call and reads its card, so only an urgent
+    // one is worth an alert: they may be away from the app.
+    if (outbound && row.outcome !== "urgent") return;
     // Without a profile only the global alert address may be told.
     if (!profile && !config.alertEmail) return;
     try {

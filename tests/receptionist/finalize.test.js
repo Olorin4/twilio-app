@@ -601,10 +601,48 @@ describe("outbound calls", () => {
   const started = new Date("2026-11-30T15:00:00Z");
   const ended = new Date("2026-11-30T15:10:00Z");
 
-  test("outbound finalize sends no email", async () => {
+  test("an outbound call that ends urgent emails the owner once", async () => {
+    deps.summarize.mockResolvedValue(withAnswers({ outcome: "urgent" }));
+    await finalize(result, outCtx, deps);
+    expect(deps.sendCallEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test("an outbound message sends no email", async () => {
+    deps.summarize.mockResolvedValue(withAnswers({ outcome: "message" }));
+    await finalize(result, outCtx, deps);
+    expect(deps.sendCallEmail).not.toHaveBeenCalled();
+  });
+
+  test("an outbound lead sends no email", async () => {
     deps.summarize.mockResolvedValue(withAnswers());
     await finalize(result, outCtx, deps);
     expect(deps.sendCallEmail).not.toHaveBeenCalled();
+  });
+
+  test("an outbound voicemail sends no email", async () => {
+    await finalize({ ...result, outcome: "voicemail" }, outCtx, deps);
+    expect(deps.sendCallEmail).not.toHaveBeenCalled();
+  });
+
+  test("inbound urgent still emails once", async () => {
+    deps.summarize.mockResolvedValue(summary({ outcome: "urgent" }));
+    await finalize(result, ctx, deps);
+    expect(deps.sendCallEmail).toHaveBeenCalledTimes(1);
+  });
+
+  test("an urgent outbound call with nowhere to send the email finishes", async () => {
+    deps.summarize.mockResolvedValue(withAnswers({ outcome: "urgent" }));
+    deps.getProfile.mockResolvedValue(null);
+    await expect(finalize(result, outCtx, deps)).resolves.not.toThrow();
+    expect(deps.sendCallEmail).not.toHaveBeenCalled();
+    // And when the mail step runs but has no address, it just reports false.
+    deps.getProfile.mockResolvedValue(jack);
+    deps.sendCallEmail.mockResolvedValue(false);
+    await expect(finalize(result, outCtx, deps)).resolves.not.toThrow();
+    expect(console.error).not.toHaveBeenCalledWith(
+      "Call email failed:",
+      expect.anything(),
+    );
   });
 
   test("a failed outbound call sends no email either", async () => {

@@ -373,3 +373,33 @@ describe("the sender name is the agent's company", () => {
     expect(from()).toBe('"Evil Bcc: x@y.z" <alerts@example.test>');
   });
 });
+
+describe("the brief on a call an agent placed", () => {
+  const placed = {
+    ...row,
+    outcome: "urgent",
+    direction: "outbound",
+    brief: "Confirm pickup for load 4471",
+    details: {
+      briefAnswers: [
+        { question: "Pickup time", answer: "8 AM" },
+        { question: "Trailer", answer: null },
+      ],
+    },
+  };
+  const text = async (r) => {
+    await sendJack(r, config, { transport });
+    return transport.sendMail.mock.calls[0][0].text;
+  };
+  test("the email carries the brief and its answers", async () => {
+    const body = await text(placed);
+    expect(body).toContain("BRIEF\nConfirm pickup for load 4471");
+    expect(body).toContain("BRIEF ANSWERS");
+    expect(body).toContain("- Pickup time: 8 AM");
+    expect(body).toContain("- Trailer: not answered");
+  });
+  test("an inbound call's email has neither section", async () => {
+    const body = await text({ ...placed, direction: "inbound" });
+    expect(body).not.toContain("BRIEF");
+  });
+});
