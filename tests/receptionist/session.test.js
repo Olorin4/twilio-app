@@ -623,3 +623,28 @@ describe("the call's agent profile", () => {
     expect(sent[0].token).not.toMatch(/Iron Wing|KelevoTMS/);
   });
 });
+
+describe("a saved driver or broker in the call context", () => {
+  const DRIVER =
+    "This caller is a saved driver of ours, and their caller ID is verified.";
+  const firstContext = async (kind, contactType) => {
+    const s = start({
+      profile: { ...JACK, kind },
+      context: { ...context, contactType },
+    });
+    await s.handle(prompt("hello"));
+    return agent.runTurn.mock.calls[0][0][0].content;
+  };
+
+  test("a dispatcher is told who the caller is", async () => {
+    expect(await firstContext("dispatcher", "driver")).toContain(DRIVER);
+    expect(await firstContext("dispatcher", "broker")).toContain(
+      "This caller is a saved broker of ours, and their caller ID is verified.",
+    );
+  });
+
+  test("no other kind is told", async () => {
+    for (const kind of ["receptionist", "support"])
+      expect(await firstContext(kind, "driver")).not.toMatch(/saved driver/);
+  });
+});

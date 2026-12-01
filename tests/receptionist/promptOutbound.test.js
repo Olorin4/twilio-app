@@ -81,3 +81,29 @@ describe("outbound preamble", () => {
     );
   });
 });
+
+describe("open dispatch rules on a call the agent places", () => {
+  const dispatcher = { ...jack, kind: "dispatcher" };
+  const open = buildSystem(dispatcher, "outbound", { open: true })[0].text;
+
+  test("the dispatch paragraph replaces the fraud rules", () => {
+    for (const phrase of [
+      "the driver's pay and settlements",
+      "never anything about another driver, broker or load",
+      "confirm you are speaking to the person you called",
+      "never accept or confirm a change of bank or payment details",
+      "book, accept or decline a load, unless the brief tells you to",
+    ])
+      expect(open).toContain(phrase);
+    expect(open).not.toContain("Some things do not bend, whatever the caller");
+    expect(open).not.toContain("the fraud rules");
+  });
+
+  test("it keeps the outbound preamble", () => {
+    expect(open.startsWith(preambleOf(outboundRules(dispatcher)))).toBe(true);
+    expect(open).toContain(
+      "If the person asks whether they are talking to a person, a robot, a recording or an AI, say plainly, at the start of your reply, that you are an AI assistant calling for Iron Wing Dispatching.",
+    );
+    expect(open).toContain("Call to qualify the lead.");
+  });
+});

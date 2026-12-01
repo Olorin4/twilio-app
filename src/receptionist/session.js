@@ -616,6 +616,9 @@ function createSession({
       offerEnrollmentOpen: ironWingOffer ? enrollmentOpen(at) : undefined,
       // A saved contact's notes; agentTwiml carries none for anyone else.
       callerNotes: context.callerNotes || "",
+      // A verified caller saved as a driver or broker; only a dispatcher is
+      // told, as only a dispatcher gets the open rules for them.
+      contactType: kind === "dispatcher" ? context.contactType : undefined,
     });
   }
 

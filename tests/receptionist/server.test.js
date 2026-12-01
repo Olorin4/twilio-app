@@ -874,3 +874,72 @@ describe("inbound memory", () => {
     }
   });
 });
+
+describe("open dispatch", () => {
+  const dispatcher = { ...profile, kind: "dispatcher" };
+  const tokensFor = (ctx) => ({
+    consume: jest.fn((token, callSid) =>
+      token === "good" && callSid === sid ? ctx : null,
+    ),
+  });
+  // The createAgent arguments for one call with this token and profile.
+  async function agentArgs(ctx, agentProfile) {
+    await listen({
+      tokens: tokensFor(ctx),
+      getProfile: jest.fn().mockResolvedValue(agentProfile),
+    });
+    const ws = connect();
+    await opened(ws);
+    ws.send(JSON.stringify(setup));
+    await until(() => sessions.length === 1);
+    ws.close();
+    expect(deps.createAgent).toHaveBeenCalledTimes(1);
+    return deps.createAgent.mock.calls[0][0];
+  }
+  afterEach(() => require("../../src/outbound/live").unregister(sid));
+
+  test("a dispatcher answering a verified saved driver is open", async () => {
+    const args = await agentArgs(
+      { ...context, contactType: "driver" },
+      dispatcher,
+    );
+    expect(args).toMatchObject({ profile: dispatcher, open: true });
+  });
+
+  test("a dispatcher answering a verified saved broker is open", async () => {
+    const args = await agentArgs(
+      { ...context, contactType: "broker" },
+      dispatcher,
+    );
+    expect(args.open).toBe(true);
+  });
+
+  test("a receptionist with the same caller is closed", async () => {
+    const args = await agentArgs(
+      { ...context, contactType: "driver" },
+      profile,
+    );
+    expect(args.open).toBe(false);
+  });
+
+  test("a support agent with the same caller is closed", async () => {
+    const args = await agentArgs(
+      { ...context, contactType: "driver" },
+      { ...profile, kind: "support" },
+    );
+    expect(args.open).toBe(false);
+  });
+
+  test("a dispatcher answering an unmarked caller is closed", async () => {
+    const args = await agentArgs(context, dispatcher);
+    expect(args.open).toBe(false);
+  });
+
+  test("a dispatcher placing a call is open", async () => {
+    const args = await agentArgs(
+      { ...context, direction: "outbound", personNumber: context.from },
+      dispatcher,
+    );
+    expect(args).toMatchObject({ direction: "outbound", open: true });
+  });
+});

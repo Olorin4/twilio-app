@@ -46,14 +46,19 @@ const isHaiku = (model) => model.startsWith("claude-haiku");
 
 // The request fields that depend on the configured model and the call's
 // agent profile. Without a profile this throws: no call is answered as a
-// default agent.
-function requestParams(config, profile, direction = "inbound") {
+// default agent. `open` gives a dispatcher the open dispatch rules.
+function requestParams(
+  config,
+  profile,
+  direction = "inbound",
+  { open = false } = {},
+) {
   const model = config.liveModel;
   const params = {
     model,
     max_tokens: 4096,
     output_config: { effort: config.liveEffort },
-    system: buildSystem(profile, direction),
+    system: buildSystem(profile, direction, { open }),
     tools: toolsFor(
       profile.kind,
       direction === "inbound" && usesIronWingOffer(profile),
@@ -105,10 +110,11 @@ function createAgent({
   config,
   profile,
   direction = "inbound",
+  open = false,
   lookup = lookupCarrier,
 }) {
   // Built once, from the profile as it was read when the call started.
-  const params = requestParams(config, profile, direction);
+  const params = requestParams(config, profile, direction, { open });
   const outcomes = outcomesFor(profile.kind, direction);
   const surface = params.betas ? client.beta.messages : client.messages;
   // Tokens used by every request this agent makes, for the cost of the call.

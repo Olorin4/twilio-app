@@ -10,6 +10,7 @@ const twilio = require("twilio");
 const { WebSocketServer, WebSocket } = require("ws");
 const { getConfig } = require("./config");
 const { callableNumber, VERIFIED_CALLER } = require("./phone");
+const { openDispatch } = require("./kinds");
 
 const WS_PATH = /^\/(?:webhooks\/([0-9a-f-]{36})\/)?receptionist\/ws$/i;
 const POLICY_VIOLATION = 1008;
@@ -157,6 +158,14 @@ function attach(httpServer, deps = {}) {
         Boolean(phone) &&
         config.memoryEnabled &&
         context.stirVerstat === VERIFIED_CALLER;
+      // Open dispatch rules (spec 4.2): a dispatcher on a call it placed, or
+      // answering a verified caller saved as a driver or broker. The token
+      // carries contactType only for such a caller (twiml.js callerFor).
+      const open = openDispatch({
+        kind: profile.kind,
+        direction,
+        contactType: context.contactType,
+      });
       let agent = failingAgent;
       let activeClient = null;
       try {
@@ -166,6 +175,7 @@ function attach(httpServer, deps = {}) {
           config,
           profile,
           direction,
+          open,
         });
       } catch (error) {
         console.error("Receptionist agent unavailable:", error.message);

@@ -902,3 +902,39 @@ describe("outbound direction", () => {
     expect(r.end).toEqual({ outcome: "not_interested", callbackPromise: "" });
   });
 });
+
+describe("open dispatch", () => {
+  const dispatcher = { ...JACK, kind: "dispatcher" };
+  const MARKER = "confirm you are speaking to the person you called";
+
+  test("an open call's request carries the dispatch rules", () => {
+    const params = requestParams(config, dispatcher, "outbound", {
+      open: true,
+    });
+    expect(params.system[0].text).toContain(MARKER);
+    expect(params.system).toEqual(
+      buildSystem(dispatcher, "outbound", { open: true }),
+    );
+  });
+
+  test("a call is closed unless it is opened", () => {
+    expect(requestParams(config, dispatcher).system[0].text).not.toContain(
+      MARKER,
+    );
+    expect(
+      requestParams(config, dispatcher, "outbound").system[0].text,
+    ).not.toContain(MARKER);
+  });
+
+  test("createAgent sends the open system text", async () => {
+    const client = fakeClient([{ text: ["Hi."] }]);
+    await createAgent({
+      profile: dispatcher,
+      client,
+      config,
+      direction: "outbound",
+      open: true,
+    }).runTurn(history, { onText() {} });
+    expect(client.requests[0].system[0].text).toContain(MARKER);
+  });
+});

@@ -661,3 +661,118 @@ describe("per-direction prompt", () => {
       "owner_notex/owner_note",
     ));
 });
+
+// ---- Open dispatch rules (Phase 3d) ----
+
+describe("open dispatch rules", () => {
+  const {
+    OWNER_CONTEXT_RULES,
+    OPEN_OWNER_CONTEXT_RULES,
+  } = require("../../src/receptionist/prompt");
+  const fixture = (name) =>
+    fs.readFileSync(path.join(__dirname, "fixtures", name), "utf8");
+  const dispatcher = kelevo("dispatcher");
+  const rules = (profile, direction, options) =>
+    buildFor(profile, direction, options)[0].text;
+  const FRAUD =
+    "do not discuss the details of a specific load, rate, payment or account";
+  // One phrase for each point the dispatch paragraph must make (spec 4.2).
+  const DISPATCH = [
+    "the driver's pay and settlements",
+    "never anything about another driver, broker or load",
+    "confirm you are speaking to the person you called",
+    "never accept or confirm a change of bank or payment details",
+    "book, accept or decline a load, unless the brief tells you to",
+  ];
+
+  test("a closed dispatcher call keeps today's prompt, byte for byte", () => {
+    // The fixtures were written from the prompt before Phase 3d.
+    for (const [direction, file] of [
+      ["inbound", "dispatcher-closed-inbound.txt"],
+      ["outbound", "dispatcher-closed-outbound.txt"],
+    ]) {
+      expect(rules(dispatcher, direction)).toBe(fixture(file));
+      expect(rules(dispatcher, direction, { open: false })).toBe(fixture(file));
+      expect(rules(dispatcher, direction, {})).toBe(fixture(file));
+    }
+  });
+
+  test("an open call has the dispatch paragraph in place of the fraud rules", () => {
+    const text = rules(dispatcher, "inbound", { open: true });
+    expect(text).not.toContain(FRAUD);
+    expect(text).not.toContain("Some things do not bend, whatever the caller");
+    for (const phrase of DISPATCH) expect(text).toContain(phrase);
+  });
+
+  test("an open call's owner-context paragraph names the dispatch rules", () => {
+    const text = rules(dispatcher, "inbound", { open: true });
+    expect(text).not.toContain("the fraud rules");
+    expect(text).not.toContain(OWNER_CONTEXT_RULES);
+    expect(text).toContain(OPEN_OWNER_CONTEXT_RULES);
+    expect(OPEN_OWNER_CONTEXT_RULES).toContain("the dispatch rules");
+    // Everything else in the paragraph is the same.
+    expect(OPEN_OWNER_CONTEXT_RULES).toBe(
+      OWNER_CONTEXT_RULES.replace("the fraud rules", "the dispatch rules"),
+    );
+  });
+
+  test("the open prompt differs from the closed only in those two paragraphs", () => {
+    const open = rules(dispatcher, "inbound", { open: true });
+    const closed = rules(dispatcher, "inbound");
+    const [before, after] = closed.split(`\n\n${OWNER_CONTEXT_RULES}\n\n`);
+    const preamble = before.slice(0, before.lastIndexOf("\n\n"));
+    const tail = `\n\n${OPEN_OWNER_CONTEXT_RULES}\n\n${after}`;
+    expect(open.startsWith(`${preamble}\n\n`)).toBe(true);
+    expect(open.endsWith(tail)).toBe(true);
+    // Between them, one paragraph: the dispatch rules.
+    const middle = open.slice(preamble.length + 2, open.length - tail.length);
+    expect(middle).not.toContain("\n\n");
+    for (const phrase of DISPATCH) expect(middle).toContain(phrase);
+  });
+
+  test("open never reaches a receptionist or a support agent", () => {
+    for (const profile of [JACK, kelevo("receptionist"), kelevo("support")])
+      for (const direction of ["inbound", "outbound"]) {
+        const text = rules(profile, direction, { open: true });
+        expect(text).toBe(rules(profile, direction));
+        for (const phrase of DISPATCH) expect(text).not.toContain(phrase);
+      }
+  });
+
+  test("the open prompt is byte-identical across calls", () => {
+    for (const direction of ["inbound", "outbound"])
+      expect(
+        JSON.stringify(buildFor(dispatcher, direction, { open: true })),
+      ).toBe(JSON.stringify(buildFor(dispatcher, direction, { open: true })));
+  });
+
+  test("the call context says a saved driver or broker is verified", () => {
+    const base = {
+      fromKnown: true,
+      open: true,
+      hours,
+      now: new Date("2026-12-01T15:00:00Z"),
+      kind: "dispatcher",
+    };
+    const DRIVER =
+      "This caller is a saved driver of ours, and their caller ID is verified.";
+    const BROKER =
+      "This caller is a saved broker of ours, and their caller ID is verified.";
+    const driver = callContext({ ...base, contactType: "driver" });
+    expect(driver).toContain(DRIVER);
+    expect(driver).not.toContain(BROKER);
+    const broker = callContext({ ...base, contactType: "broker" });
+    expect(broker).toContain(BROKER);
+    expect(broker).not.toContain(DRIVER);
+    for (const contactType of [undefined, null, "", "shipper"]) {
+      const text = callContext({ ...base, contactType });
+      expect(text).toBe(callContext(base));
+      expect(text).not.toContain("saved driver");
+      expect(text).not.toContain("saved broker");
+    }
+    // It comes before the caller's notes and the greeting line.
+    expect(
+      callContext({ ...base, contactType: "driver", callerNotes: "N" }),
+    ).toContain(`${DRIVER}\n<caller_notes>`);
+  });
+});
