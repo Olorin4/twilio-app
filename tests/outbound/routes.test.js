@@ -749,6 +749,12 @@ describe("live list and access by line visibility", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  test("POST /:callSid/end on an inbound call with no live session never touches the Twilio call: 409", async () => {
+    store.getAiCall.mockResolvedValue(inboundRow());
+    expect((await post(`/ai-calls/${sid}/end`, {})).status).toBe(409);
+    expect(update).not.toHaveBeenCalled();
+  });
+
   test("members cannot POST / (place a call): 403", async () => {
     user = { id: "m", role: "member" };
     expect((await place()).status).toBe(403);

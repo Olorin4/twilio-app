@@ -494,7 +494,14 @@ router.post(
     if (isEnded(row)) return res.sendStatus(204);
     const controls = live.get(row.call_sid);
     if (controls) controls.endByOwner();
-    else {
+    else if (row.direction !== "outbound") {
+      // An inbound call has no ringing phase here: without a session (it
+      // ended, or it was cut off by a restart) there is nothing to hang up,
+      // and the call may now be with a person.
+      return res
+        .status(409)
+        .json({ error: "This call is no longer with the agent." });
+    } else {
       // Still ringing: cancel it; the status webhook records no_answer.
       const provider = await getProvider(
         req.workspace.id,
