@@ -421,11 +421,9 @@ describe("urgent placed-call email labels", () => {
     expect(text).not.toMatch(/^Caller:|Called from:|Promised:/m);
   });
   test("inbound rows keep Caller, Called from and Promised", async () => {
-    await sendJack(
-      { ...row, callback_number: "+15557778888" },
-      config,
-      { transport },
-    );
+    await sendJack({ ...row, callback_number: "+15557778888" }, config, {
+      transport,
+    });
     const text = transport.sendMail.mock.calls[0][0].text;
     expect(text).toContain("Caller: Mike Alvarez");
     expect(text).toContain("Called from: +15551230009");

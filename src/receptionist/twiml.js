@@ -99,7 +99,10 @@ async function callerFor(workspaceId, body) {
         : NO_CALLER,
     )
     .catch((error) => {
-      console.error("Receptionist caller notes and type unavailable:", error.message);
+      console.error(
+        "Receptionist caller notes and type unavailable:",
+        error.message,
+      );
       return NO_CALLER;
     });
   try {
