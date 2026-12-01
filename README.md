@@ -695,9 +695,12 @@ Jack from `src/receptionist/seed/jack.js` with no database, and
    Security; in the legacy console, the Predictive and Generative AI/ML Features
    Addendum). ConversationRelay does not work until this is done.
 2. Run `npm run migrate:receptionist-calls` against the production database.
-3. Confirm the reverse proxy passes WebSocket upgrades for `/receptionist/ws`. A
-   WebSocket client connecting to `wss://<host>/receptionist/ws` must be refused
-   by the app with HTTP 403, not fail at the proxy.
+3. Confirm the reverse proxy passes WebSocket upgrades for `/receptionist/ws`
+   and the listen paths (`/listen/ws`, `/webhooks/<connection>/listen/ws`,
+   `/ai-calls/listen`). Without credentials the app refuses each one: 403 for
+   the Twilio paths, 401 for `/ai-calls/listen`. A 404 means the proxy dropped
+   the upgrade. The production edge nginx uses one location for all of them:
+   `location ~ ^/((webhooks/[0-9a-f-]+/)?(receptionist|listen)/ws|ai-calls/listen)$`.
 4. Set `ANTHROPIC_API_KEY`, the SMTP settings and `RECEPTIONIST_ALERT_EMAIL`. Set
    `RECEPTIONIST_ENABLED=true`, leave `RECEPTIONIST_TEST_MODE` on, and put your own
    number in `RECEPTIONIST_TEST_CALLERS`. Call in and check:
