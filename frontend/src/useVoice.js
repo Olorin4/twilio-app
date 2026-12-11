@@ -32,6 +32,12 @@ const emptyToken = () => ({
   lastRefreshedAt: null,
 });
 
+function microphoneOptions(deviceId) {
+  return deviceId === "default"
+    ? {}
+    : { rtcConstraints: { audio: { deviceId: { exact: deviceId } } } };
+}
+
 export function useVoice(workspace) {
   const entries = useRef(new Map());
   const workspaceRef = useRef(workspace);
@@ -52,6 +58,8 @@ export function useVoice(workspace) {
   const [call, setCall] = useState(null);
   const [error, setError] = useState("");
   const [muted, setMuted] = useState(false);
+  const [inputs, setInputs] = useState([]);
+  const [microphone, setMicrophone] = useState("default");
   const [outputs, setOutputs] = useState([]);
   const [outputSupported, setOutputSupported] = useState(false);
   const [speaker, setSpeaker] = useState("default");
@@ -71,8 +79,9 @@ export function useVoice(workspace) {
   const lineIdRef = useRef("");
   workspaceRef.current = workspace;
 
-  const updateOutputs = useCallback((device) => {
+  const updateAudioDevices = useCallback((device) => {
     if (!device?.audio) return;
+    setInputs(Array.from(device.audio.availableInputDevices.values()));
     setOutputSupported(device.audio.isOutputSelectionSupported);
     setOutputs(
       Array.from(device.audio.availableOutputDevices.values()).map(
@@ -100,12 +109,13 @@ export function useVoice(workspace) {
     setConnection(
       startingRef.current ? "connecting" : entry?.online ? "online" : "offline",
     );
-    if (entry?.device) updateOutputs(entry.device);
+    if (entry?.device) updateAudioDevices(entry.device);
     else {
+      setInputs([]);
       setOutputs([]);
       setOutputSupported(false);
     }
-  }, [updateOutputs]);
+  }, [updateAudioDevices]);
   useEffect(() => {
     refreshSelection();
   }, [
@@ -344,7 +354,7 @@ export function useVoice(workspace) {
             refreshSelection();
           });
           device.audio?.on("deviceChange", () => {
-            if (deviceRef.current === device) updateOutputs(device);
+            if (deviceRef.current === device) updateAudioDevices(device);
           });
           try {
             await device.register();
@@ -379,7 +389,7 @@ export function useVoice(workspace) {
         refreshSelection();
       }
     }
-  }, [refreshSelection, updateOutputs, watchCall]);
+  }, [refreshSelection, updateAudioDevices, watchCall]);
   const canSwitch = useCallback(
     () => !callRef.current && !dialingRef.current && !startingRef.current,
     [],
@@ -419,12 +429,18 @@ export function useVoice(workspace) {
       });
       try {
         const instance = await device.connect({
+          ...microphoneOptions(microphone),
           params: {
             To: number.trim(),
             FromNumber: phoneNumberRef.current,
             ...(intentId ? { AssistIntent: intentId } : {}),
           },
         });
+        if (generation !== callGenerationRef.current) {
+          instance.disconnect();
+          return;
+        }
+        watchCall(instance, "outgoing", number.trim(), target);
         if (device.audio?.isOutputSelectionSupported) {
           try {
             if (speakerRef.current !== "default")
@@ -437,11 +453,6 @@ export function useVoice(workspace) {
             );
           }
         }
-        if (generation !== callGenerationRef.current) {
-          instance.disconnect();
-          return;
-        }
-        watchCall(instance, "outgoing", number.trim(), target);
       } catch (err) {
         if (generation === callGenerationRef.current) {
           setCall(null);
@@ -452,7 +463,7 @@ export function useVoice(workspace) {
           dialingRef.current = false;
       }
     },
-    [watchCall],
+    [microphone, watchCall],
   );
   const hangup = useCallback(() => {
     callGenerationRef.current++;
@@ -466,7 +477,10 @@ export function useVoice(workspace) {
     else instance.disconnect();
     clearCall(instance);
   }, [clearCall]);
-  const accept = useCallback(() => callRef.current?.accept(), []);
+  const accept = useCallback(
+    () => callRef.current?.accept(microphoneOptions(microphone)),
+    [microphone],
+  );
   const toggleMute = useCallback(() => {
     if (!callRef.current) return;
     const next = !callRef.current.isMuted();
@@ -497,14 +511,18 @@ export function useVoice(workspace) {
     }
   }, []);
   const refreshAudio = useCallback(async () => {
+    let stream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((track) => track.stop());
-      updateOutputs(deviceRef.current);
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      updateAudioDevices(deviceRef.current);
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setInputs(devices.filter((device) => device.kind === "audioinput"));
     } catch {
       setError("Microphone permission is needed to use the phone.");
+    } finally {
+      stream?.getTracks().forEach((track) => track.stop());
     }
-  }, [updateOutputs]);
+  }, [updateAudioDevices]);
   useEffect(
     () => () => {
       deviceGenerationRef.current++;
@@ -529,6 +547,9 @@ export function useVoice(workspace) {
     setError,
     muted,
     levels,
+    inputs,
+    microphone,
+    setMicrophone,
     outputs,
     outputSupported,
     speaker,

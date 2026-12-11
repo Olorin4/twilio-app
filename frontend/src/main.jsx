@@ -1279,6 +1279,37 @@ function App() {
                       >
                         <Mic size={16} /> Allow microphone access
                       </button>
+                      <div className="settings-fields">
+                        <label>
+                          Microphone
+                          <select
+                            value={voice.microphone}
+                            onChange={(e) =>
+                              voice.setMicrophone(e.target.value)
+                            }
+                            disabled={Boolean(voice.call)}
+                          >
+                            <option value="default">Default device</option>
+                            {voice.microphone !== "default" &&
+                              !voice.inputs.some(
+                                (x) => x.deviceId === voice.microphone,
+                              ) && (
+                                <option value={voice.microphone}>
+                                  Selected microphone unavailable
+                                </option>
+                              )}
+                            {voice.inputs
+                              .filter(
+                                (x) => x.deviceId && x.deviceId !== "default",
+                              )
+                              .map((x) => (
+                                <option key={x.deviceId} value={x.deviceId}>
+                                  {x.label || "Audio input"}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      </div>
                       {voice.outputSupported ? (
                         <div className="settings-fields">
                           <label>
